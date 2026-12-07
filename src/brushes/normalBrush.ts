@@ -8,7 +8,9 @@ export function drawNormalBrush(
 
   const c = action.color ?? { r: 0, g: 0, b: 0, a: 1 };
 
-  ctx.globalCompositeOperation = 'source-over';
+  ctx.globalCompositeOperation = action.isEraser
+    ? 'destination-out'
+    : 'source-over';
   ctx.globalAlpha = 1;
   ctx.fillStyle = `rgba(${c.r},${c.g},${c.b},${c.a})`;
 
