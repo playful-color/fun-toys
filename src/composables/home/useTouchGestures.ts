@@ -31,6 +31,8 @@ interface UseTouchGesturesParams {
   panY: Ref<number>;
   scale: Ref<number>;
   clampPan: () => void;
+  isBucket?: Ref<boolean>;
+  onBucketTap?: (touch: Touch) => void;
 }
 
 export function useTouchGestures({
@@ -45,12 +47,18 @@ export function useTouchGestures({
   panY,
   scale,
   clampPan,
+  isBucket,
+  onBucketTap,
 }: UseTouchGesturesParams) {
   // 状態管理：ジェスチャー判定用の一時キャッシュ
   const pendingDraw = ref<boolean>(false);
   const isPinching = ref<boolean>(false);
   const lastPinchDistance = ref<number | null>(null);
   const lastPinchCenter = ref<PinchCenter | null>(null);
+
+  // バケツだけは指を離すまで確定しない。2本目や移動でタップを取消す。
+  let bucketTap: { identifier: number; x: number; y: number } | null = null;
+  const TAP_SLOP = 10; // CSS px
 
   // --- 内部数学ユーティリティ -------------------------
 
@@ -64,16 +72,32 @@ export function useTouchGestures({
 
   // WHY: 2本の指の真ん中（重心）を算出し、そこを基準点としてキャンバスをズーム（拡大中心点）させるため
   const getPinchCenter = (touches: TouchList): PinchCenter => {
-    if (touches.length < 2) return { x: 0, y: 0 };
+    const canvas = paintCanvas.value;
+    const rect = canvas?.getBoundingClientRect();
+    if (touches.length < 2 || !canvas || !rect?.width || !rect.height) return { x: 0, y: 0 };
     return {
-      x: (touches[0].clientX + touches[1].clientX) / 2,
-      y: (touches[0].clientY + touches[1].clientY) / 2,
+      x: ((touches[0].clientX + touches[1].clientX) / 2 - rect.left) * canvas.width / rect.width,
+      y: ((touches[0].clientY + touches[1].clientY) / 2 - rect.top) * canvas.height / rect.height,
     };
   };
 
   // --- タッチイベントハンドラ -------------------------
   const handleTouchStart = (e: TouchEvent): void => {
     if (!paintCanvas.value) return;
+
+    if (isBucket?.value) {
+      e.preventDefault(); // タップ後の合成マウスイベントを抑止
+      pendingDraw.value = false;
+      hideCursor();
+      if (e.touches.length === 1 && !isPinching.value) {
+        const t = e.touches[0];
+        bucketTap = { identifier: t.identifier, x: t.clientX, y: t.clientY };
+        return;
+      }
+      bucketTap = null;
+      if (e.touches.length !== 2) return;
+      // 2本指の場合は既存のピンチ開始処理へ進む。
+    }
 
     if (e.touches.length === 1) {
       pendingDraw.value = true;
@@ -107,6 +131,16 @@ export function useTouchGestures({
     // WHY: 描画処理が走るのを完全にブロックし、拡大縮小・画面移動の操作を最優先で安定させるため
     if (isPinching.value && touchCount === 2) {
       handlePinch(e);
+      return;
+    }
+
+    if (isBucket?.value) {
+      e.preventDefault();
+      const t = e.touches[0];
+      if (bucketTap && (touchCount !== 1 || !t || t.identifier !== bucketTap.identifier ||
+          Math.hypot(t.clientX - bucketTap.x, t.clientY - bucketTap.y) > TAP_SLOP)) {
+        bucketTap = null;
+      }
       return;
     }
 
@@ -159,6 +193,7 @@ export function useTouchGestures({
     const newDistance = getPinchDistance(e.touches);
     const newCenter = getPinchCenter(e.touches);
 
+    if (lastPinchDistance.value <= 0 || newDistance <= 0) return;
     const delta = newDistance / lastPinchDistance.value;
     let newScale = scale.value * delta;
 
@@ -179,10 +214,21 @@ export function useTouchGestures({
   };
 
   const handleTouchEnd = (e: TouchEvent): void => {
+    if (isBucket?.value) {
+      e.preventDefault();
+      const tap = bucketTap;
+      bucketTap = null;
+      if (e.type === 'touchend' && e.touches.length === 0 && tap && !isPinching.value) {
+        const t = Array.from(e.changedTouches).find((touch) => touch.identifier === tap.identifier);
+        if (t && Math.hypot(t.clientX - tap.x, t.clientY - tap.y) <= TAP_SLOP) onBucketTap?.(t);
+      }
+    } else {
+      bucketTap = null;
+    }
     // WHY: 指が離れた瞬間に「描画待ち」フラグを折ることで、意図しない判定の残留を防ぐ
     pendingDraw.value = false;
 
-    if (e.touches.length === 0) {
+    if (e.touches.length === 0 || e.type === 'touchcancel') {
       isPinching.value = false;
       lastPinchDistance.value = null;
       lastPinchCenter.value = null;

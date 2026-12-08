@@ -5,7 +5,7 @@
  * NOTE:
  * - Canvas描画の唯一の入口（ハブ）。UI層や別モジュールからCanvasへ直接、命令的描画を行うことを禁止する設計。
  * - 各ブラシ（normal / marker）は Canvas の描画状態（合成モードや透明度）を内部で変更するため、処理終了時のコンテキスト復元（save/restore）が必須。
- * - バケツ塗りは、ベクター描画（パス）ではなくputImageDataによるピクセルベースの不可逆な別系統処理。
+ * - バケツ塗りは、ベクター描画（パス）ではなく領域パスによる塗りつぶし処理。
  *
  * TODO: 描画アクション（case）増加時のSwitch文肥大化を防ぐため、ストラテジーパターンへの移行を検討。
  */
@@ -22,10 +22,10 @@ import type {
 export function drawAction(
   ctx: CanvasRenderingContext2D,
   action: PaintAction,
-  bucketFill?: (x: number, y: number, color: Color) => void
+  bucketFill?: (x: number, y: number, color: Color, ctx: CanvasRenderingContext2D) => void
 ) {
   switch (action.type) {
-    // --- バケツアクション(未実装) -----------------------
+    // --- バケツアクション -----------------------
     case 'bucket': {
       if (!bucketFill) return;
 
@@ -34,7 +34,8 @@ export function drawAction(
       bucketFill(
         bucketAction.startPoint.x,
         bucketAction.startPoint.y,
-        bucketAction.fillColor
+        bucketAction.fillColor,
+        ctx
       );
       return;
     }

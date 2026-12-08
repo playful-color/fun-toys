@@ -1,21 +1,13 @@
-/**
- * 【Canvasレイアウト・リサイズ・パン制御 Composable】
- * 複数Canvas（キャラ・描画レイヤー）の親要素追従リサイズと、ズーム・パン座標系を管理。
- *
- * NOTE:
- * - 描画レイヤーのリサイズは `toDataURL` による一時退避＆復元を行うため、大Canvasで高負荷。
- * - キャラレイヤーは毎回全再描画（線形コスト）。
- * - `img.complete` 依存のため、画像ロードタイミングによる描画欠落リスク（バグの温床）あり。
- * - `clampPan` でズーム時の表示領域外への逸脱を制限。
- *
- * TODO: toDataURLの廃止、リサイズ時のキャッシュ化、preload導入による描画欠落防止。
- */
-import { Ref } from 'vue';
-import type { Character } from '@/types/painter';
+/** 基準Canvasを固定し、表示サイズだけを親要素に合わせる。 */
+import { ref, type Ref } from 'vue';
+import type { Character, PaintingScene } from '@/types/painter';
 
-/** コンポーネント内のキャラクター描画・管理対象として使用するProps */
-interface Props {
-  characters: Character[];
+interface Props { characters: Character[]; }
+
+export interface CanvasDisplayLayout {
+  fit: number;
+  left: number;
+  top: number;
 }
 
 export function useCanvas(
@@ -27,107 +19,65 @@ export function useCanvas(
   panX: Ref<number>,
   panY: Ref<number>
 ) {
-  // --- Canvasサイズを親要素に同期 ---------------------
-  const resizeCanvasToWrapper = ({
-    force = false,
-  }: { force?: boolean } = {}): void => {
-    if (!canvasWrapper.value || !lineCanvas.value || !paintCanvas.value) return;
+  const displayLayout = ref<CanvasDisplayLayout>({ fit: 1, left: 0, top: 0 });
 
-    const rect = canvasWrapper.value.getBoundingClientRect();
-    const width = rect.width;
-    const height = rect.height;
+  function measureWrapper(): { width: number; height: number } | null {
+    const rect = canvasWrapper.value?.getBoundingClientRect();
+    if (!rect || rect.width < 1 || rect.height < 1) return null;
+    return { width: Math.floor(rect.width), height: Math.floor(rect.height) };
+  }
 
-    const savedPaint = paintCanvas.value.toDataURL();
-
-    // WHY:
-    // - Canvasはリサイズで状態がリセットされるため復元が必要
-    // - lineCanvas = キャラレイヤー / paintCanvas = 描画レイヤー
-
-    lineCanvas.value.width = width;
-    lineCanvas.value.height = height;
-
-    paintCanvas.value.width = width;
-    paintCanvas.value.height = height;
-
-    if (savedPaint) {
-      const img = new Image();
-      img.src = savedPaint;
-
-      img.onload = () => {
-        const ctx = paintCanvas.value?.getContext('2d');
-        if (!ctx) return;
-
-        ctx.drawImage(
-          img,
-          0,
-          0,
-          paintCanvas.value!.width,
-          paintCanvas.value!.height
-        );
-      };
+  // 新しい線画の初期化時のみ、内部Canvasのサイズを設定する。
+  function setDocumentSize(scene: Pick<PaintingScene, 'width' | 'height'>): void {
+    for (const canvas of [lineCanvas.value, paintCanvas.value]) {
+      if (!canvas) continue;
+      if (canvas.width !== scene.width) canvas.width = scene.width;
+      if (canvas.height !== scene.height) canvas.height = scene.height;
     }
+  }
 
-    if (force) {
-      // WHY:
-      // - 強制リサイズ時はキャッシュ復元を行わず完全リセットする
-      lineCanvas.value.width = width;
-      lineCanvas.value.height = height;
-      paintCanvas.value.width = width;
-      paintCanvas.value.height = height;
+  // リサイズ時はCSS表示だけを変更する。縦横比と内部ピクセルを維持する。
+  function fitToWrapper(extraCanvas?: HTMLCanvasElement | null): void {
+    const view = measureWrapper();
+    const canvas = paintCanvas.value;
+    if (!view || !canvas?.width || !canvas.height) return;
+    const fit = Math.min(view.width / canvas.width, view.height / canvas.height);
+    const width = canvas.width * fit;
+    const height = canvas.height * fit;
+    const left = (view.width - width) / 2;
+    const top = (view.height - height) / 2;
+    for (const layer of [lineCanvas.value, canvas, extraCanvas]) {
+      if (!layer) continue;
+      layer.style.width = `${width}px`;
+      layer.style.height = `${height}px`;
+      layer.style.left = `${left}px`;
+      layer.style.top = `${top}px`;
     }
+    displayLayout.value = { fit, left, top };
+  }
 
-    lineCanvas.value.style.width = `${width}px`;
-    lineCanvas.value.style.height = `${height}px`;
-    paintCanvas.value.style.width = `${width}px`;
-    paintCanvas.value.style.height = `${height}px`;
-  };
-
-  // --- パン制限（キャンバス外移動防止） ----------------
-  const clampPan = (): void => {
-    const viewport = canvasWrapper.value?.parentElement;
-    if (!viewport || !lineCanvas.value) return;
-
-    const viewW = viewport.clientWidth;
-    const viewH = viewport.clientHeight;
-
-    const contentW = lineCanvas.value.width * scale.value;
-    const contentH = lineCanvas.value.height * scale.value;
-
-    const minX = Math.min(0, viewW - contentW);
-    const minY = Math.min(0, viewH - contentH);
-
+  // パンの単位は内部Canvasのピクセル。CSS上の余白は描画範囲に含めない。
+  function clampPan(): void {
+    const canvas = lineCanvas.value;
+    if (!canvas) return;
+    const minX = Math.min(0, canvas.width * (1 - scale.value));
+    const minY = Math.min(0, canvas.height * (1 - scale.value));
     panX.value = Math.min(0, Math.max(panX.value, minX));
     panY.value = Math.min(0, Math.max(panY.value, minY));
+  }
 
-    // WHY:
-    // - スケール後にキャンバスが画面外へ逃げるのを防ぐため
-  };
-
-  // --- キャラクターレイヤー再描画 ----------------------
-  const redrawLineCanvas = (): void => {
-    if (!lineCanvas.value) return;
-
-    const ctx = lineCanvas.value.getContext('2d');
-    if (!ctx) return;
-
+  // 既存の線画再描画APIを維持。
+  function redrawLineCanvas(): void {
+    const canvas = lineCanvas.value;
+    const ctx = canvas?.getContext('2d');
+    if (!canvas || !ctx) return;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.clearRect(0, 0, lineCanvas.value.width, lineCanvas.value.height);
-
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.setTransform(scale.value, 0, 0, scale.value, panX.value, panY.value);
+    for (const ch of props.characters) {
+      if (ch.img.complete && ch.img.naturalWidth > 0) ctx.drawImage(ch.img, ch.x, ch.y, ch.width, ch.height);
+    }
+  }
 
-    props.characters.forEach((ch) => {
-      if (ch.img.complete) {
-        ctx.drawImage(ch.img, ch.x, ch.y, ch.width, ch.height);
-      }
-    });
-
-    // WHY:
-    // - キャラクターは状態を持たないため毎回フルリプレイ描画する設計
-  };
-
-  return {
-    resizeCanvasToWrapper,
-    clampPan,
-    redrawLineCanvas,
-  };
+  return { measureWrapper, setDocumentSize, fitToWrapper, displayLayout, clampPan, redrawLineCanvas };
 }

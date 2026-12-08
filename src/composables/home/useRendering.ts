@@ -1,59 +1,91 @@
-/**
- * 【Canvas再構築（リプレイレンダリング） Composable】
- * PainterStoreの履歴（actions）を元に、ズーム・パンを反映したCanvasの再描画を行う。
- *
- * NOTE:
- * - 「毎回全履歴から再生成する」リプレイ型を採用（状態の整合性を最優先）。
- * - 履歴増加に伴う描画コストの肥大化に注意。
- *
- * TODO: 描画負荷が高まる場合は、スナップショットキャッシュやWeb Worker化を検討。
- */
+/** 確定画像と直近履歴を合成し、確定済みの表示をキャッシュする。 */
 import type { Ref } from 'vue';
-import type { PainterStore } from '@/types/painter';
+import type { PainterStore, PaintAction, Color } from '@/types/painter';
 import { drawAction } from '@/utils/drawAction';
 
-/** 履歴再描画（useRendering）への入力：Storeの確定履歴からCanvasへストロークを再構築するためのパラメータ */
 interface UseRenderingParams {
   paintCanvas: Ref<HTMLCanvasElement | null>;
   scale: Ref<number>;
   panX: Ref<number>;
   panY: Ref<number>;
-  painterStore: PainterStore;
+  painterStore: PainterStore & { getBaseSnapshot(): ImageData | null };
+  bucketFill?: (x: number, y: number, color: Color, ctx: CanvasRenderingContext2D) => void;
 }
+export function useRendering({ paintCanvas, scale, panX, panY, painterStore, bucketFill }: UseRenderingParams) {
+  const cache = document.createElement('canvas');
+  const baseCanvas = document.createElement('canvas');
+  let loadedBase: ImageData | null = null;
+  let key: { actions: PaintAction[]; index: number; base: ImageData | null;
+    w: number; h: number; s: number; x: number; y: number } | null = null;
+  let sceneReady = false;
 
-export function useRendering({
-  paintCanvas,
-  scale,
-  panX,
-  panY,
-  painterStore,
-}: UseRenderingParams) {
-  // --- 描画再構築（フルリレンダリング） ----------------
-  function redrawPaint(): void {
-    if (!paintCanvas.value) return;
-
-    const ctx = paintCanvas.value.getContext('2d');
-    if (!ctx) return;
-
-    // WHY: Canvasは状態を持つため、差分ではなく毎回フル再構築する
-
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.clearRect(0, 0, paintCanvas.value.width, paintCanvas.value.height);
-
-    ctx.setTransform(scale.value, 0, 0, scale.value, panX.value, panY.value);
-
-    // 履歴描画（Undo / Redo）
-    const actions = painterStore.actions.slice(0, painterStore.actionIndex + 1);
-
-    for (const action of actions) {
-      drawAction(ctx, action);
+  function invalidate(): void { key = null; }
+  function setSceneReady(ready: boolean): void { sceneReady = ready; invalidate(); }
+  function syncBase(base: ImageData | null): void {
+    if (base === loadedBase) return;
+    baseCanvas.width = base?.width ?? 1;
+    baseCanvas.height = base?.height ?? 1;
+    if (base) {
+      const ctx = baseCanvas.getContext('2d');
+      if (!ctx) throw new Error('Cannot create snapshot canvas');
+      ctx.putImageData(base, 0, 0);
     }
-
-    // 現在描画中のアクション
-    if (painterStore.currentAction) {
-      drawAction(ctx, painterStore.currentAction);
-    }
+    loadedBase = base;
+  }
+  function compact(base: ImageData | null, oldActions: PaintAction[]): ImageData | null {
+    const view = paintCanvas.value;
+    if (!sceneReady || !view?.width || !view.height) return null;
+    const target = document.createElement('canvas');
+    target.width = Math.max(view.width, base?.width ?? 0);
+    target.height = Math.max(view.height, base?.height ?? 0);
+    const ctx = target.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return null;
+    if (base) ctx.putImageData(base, 0, 0);
+    // 等倍・移動なし。線画やキラキラ演出は焼き込まない。
+    for (const action of oldActions) drawAction(ctx, action, bucketFill);
+    return ctx.getImageData(0, 0, target.width, target.height);
   }
 
-  return { redrawPaint };
+  function ensureCache(): boolean {
+    const view = paintCanvas.value;
+    if (!sceneReady || !view?.width || !view.height) return false;
+    const base = painterStore.getBaseSnapshot();
+    const next = { actions: painterStore.actions, index: painterStore.actionIndex, base,
+      w: view.width, h: view.height, s: scale.value, x: panX.value, y: panY.value };
+    if (key && key.actions === next.actions && key.index === next.index && key.base === base &&
+        key.w === next.w && key.h === next.h && key.s === next.s && key.x === next.x && key.y === next.y) return true;
+    const old = key;
+    if (cache.width !== next.w) cache.width = next.w;
+    if (cache.height !== next.h) cache.height = next.h;
+    const ctx = cache.getContext('2d');
+    if (!ctx) return false;
+    // 直前の状態に操作を追加できる場合だけ差分描画。それ以外は再構築。
+    const append = old && old.base === base && old.w === next.w && old.h === next.h &&
+      old.s === next.s && old.x === next.x && old.y === next.y && old.index < next.index &&
+      old.actions.slice(0, old.index + 1).every((a, i) => next.actions[i] === a);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+    if (!append) ctx.clearRect(0, 0, next.w, next.h);
+    ctx.setTransform(next.s, 0, 0, next.s, next.x, next.y);
+    if (!append && base) { syncBase(base); ctx.drawImage(baseCanvas, 0, 0); }
+    else if (!base) syncBase(null);
+    const start = append && old ? old.index + 1 : 0;
+    for (let i = start; i <= next.index; i++) drawAction(ctx, next.actions[i], bucketFill);
+    key = next;
+    return true;
+  }
+  function redrawPaint(): void {
+    const view = paintCanvas.value;
+    if (!view || !ensureCache()) return;
+    const ctx = view.getContext('2d');
+    if (!ctx) return;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.clearRect(0, 0, view.width, view.height);
+    ctx.drawImage(cache, 0, 0);
+    ctx.setTransform(scale.value, 0, 0, scale.value, panX.value, panY.value);
+  }
+  return { redrawPaint, compact, invalidate, setSceneReady };
 }

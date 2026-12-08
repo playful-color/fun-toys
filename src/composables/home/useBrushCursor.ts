@@ -16,6 +16,7 @@
 import { ref, watch, computed, Ref } from 'vue';
 import type { Color, Point } from '@/types/painter';
 import type { CSSProperties } from 'vue';
+import type { CanvasDisplayLayout } from '@/composables/home/useCanvas';
 
 type Position = Point;
 
@@ -37,6 +38,7 @@ export function useBrushCursor({
   panY,
   scale,
   isPinching,
+  displayLayout,
 }: {
   isEraser: Ref<boolean>;
   brushSize: Ref<number>;
@@ -48,6 +50,7 @@ export function useBrushCursor({
   panY: Ref<number>;
   scale: Ref<number>;
   isPinching: Ref<boolean | null>;
+  displayLayout?: Ref<CanvasDisplayLayout>;
 }) {
   const brushCursor = ref<string>('crosshair');
   const cursorPos = ref<Position>({ x: 0, y: 0 });
@@ -60,7 +63,7 @@ export function useBrushCursor({
   ): string {
     const { color = 'rgba(0,0,0,0.6)', dashed = false } = options;
 
-    const radius = size * 0.3;
+    const radius = Math.max(2, Math.round(size * 0.3));
     const diameter = radius * 2;
 
     const canvas = document.createElement('canvas');
@@ -101,6 +104,7 @@ export function useBrushCursor({
     if (!isMobile.value || touchEvent.touches.length === 0 || isPinching?.value)
       return;
 
+    const fit = displayLayout?.value.fit ?? 1;
     const baseSize = isEraser.value ? eraserSize.value : brushSize.value;
     const brushRadius = baseSize * 0.3;
 
@@ -108,7 +112,7 @@ export function useBrushCursor({
 
     // WHY:
     // - ズーム倍率による視覚ズレを補正するためスケールを反映
-    offsetY *= Math.max(0.5, s);
+    offsetY *= Math.max(0.5, s) * fit;
 
     const clientY = touchEvent.touches[0].clientY;
     const screenHeight = window.innerHeight;
@@ -121,8 +125,8 @@ export function useBrushCursor({
     // WHY:
     // - Canvas座標系をワールド座標へ変換（pan / scale補正）
     cursorPos.value = {
-      x: (touchEvent.touches[0].clientX - rect.left - pan) / s,
-      y: (touchEvent.touches[0].clientY - rect.top - panYVal) / s + offsetY / s,
+      x: ((touchEvent.touches[0].clientX - rect.left) / fit - pan) / s,
+      y: ((touchEvent.touches[0].clientY - rect.top + offsetY) / fit - panYVal) / s,
     };
 
     cursorVisible.value = true;
@@ -131,7 +135,8 @@ export function useBrushCursor({
   // --- DOMカーソルStyle ------------------------------
   const cursorStyle = computed<CSSProperties>(() => {
     const baseSize = isEraser.value ? eraserSize.value : brushSize.value;
-    const size = baseSize * 0.6;
+    const layout = displayLayout?.value ?? { fit: 1, left: 0, top: 0 };
+    const size = baseSize * 0.6 * layout.fit;
 
     const borderWidth = 0.2;
 
@@ -149,8 +154,8 @@ export function useBrushCursor({
 
     return {
       position: 'absolute',
-      left: `${cursorPos.value.x * scale.value + panX.value}px`,
-      top: `${cursorPos.value.y * scale.value + panY.value}px`,
+      left: `${layout.left + (cursorPos.value.x * scale.value + panX.value) * layout.fit}px`,
+      top: `${layout.top + (cursorPos.value.y * scale.value + panY.value) * layout.fit}px`,
       width: `${size}px`,
       height: `${size}px`,
       border,
@@ -169,7 +174,7 @@ export function useBrushCursor({
 
     // WHY:
     // - ブラシ状態変更時のみカーソルを再生成する（毎フレーム生成を防ぐ）
-    brushCursor.value = createCircleCursor(size, {
+    brushCursor.value = createCircleCursor(Math.max(5, size * (displayLayout?.value.fit ?? 1)), {
       color: isEraser.value
         ? 'rgba(80,80,80,0.8)'
         : `rgba(${r},${g},${b},${a})`,

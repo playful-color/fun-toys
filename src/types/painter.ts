@@ -15,6 +15,13 @@ export interface Character {
   height: number;
 }
 
+/** 描画開始時の基準サイズと線画ID。表示サイズとは独立。 */
+export interface PaintingScene {
+  key: string;
+  width: number;
+  height: number;
+}
+
 /** Canvas上の共通2次元座標モデル */
 export interface Point {
   x: number;
@@ -59,5 +66,5 @@ export interface PainterStore {
   undo(): void;
   redo(): void;
   save(): void;
-  restore(): void;
+  restore(): void | Promise<void>;
 }

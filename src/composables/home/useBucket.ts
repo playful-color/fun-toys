@@ -1,126 +1,120 @@
 /**
- * 【バケツ塗り（Flood Fill）Composable】-未実装-
- * paintCanvasに色を塗り、lineCanvas（アルファ値 > 0）を境界の壁として扱う塗り分け機能。
- *
- * NOTE:
- * - スタックベースDFS（4方向探索）の実装により、スタックオーバーフローを防止。
- * - 斜めの微細な隙間は抜けてしまう可能性あり。
- * - 単純なRGBA差分（tolerance）判定のため、アンチエイリアスの境界で塗り残しが発生しやすい。
- * - putImageData による Canvas直接書き換え（不可逆操作）。Storeには操作ログのみ保存。
- *
- * TODO: scanline方式への変更（高速化）、色空間変換（精度向上）、Web Worker化を検討。
+ * 元の線画を等倍で領域分割し、領域の描画パスをキャッシュする。
+ * 履歴の追加は usePainter 側だけで行う。再描画時には探索・保存しない。
  */
+import type { Ref } from 'vue';
+import type { Character, Color, Point } from '@/types/painter';
+import { createBucketRegions } from '@/utils/bucketRegions';
 
-import { Ref } from 'vue';
-import type { Color } from '@/types/painter';
-import type { usePainterStore } from '@/stores/usePainterStore';
-
-/** Composableへの入力パラメータ */
 interface UseBucketParams {
   paintCanvasRef: Ref<HTMLCanvasElement | null>;
-  lineCanvasRef: Ref<HTMLCanvasElement | null>;
-  painterStore: ReturnType<typeof usePainterStore>;
+  characters: Character[];
 }
 
-export function useBucket({
-  paintCanvasRef,
-  lineCanvasRef,
-  painterStore,
-}: UseBucketParams) {
-  // --- バケツ塗り（Flood Fill）メイン処理 -------------
-  const bucketFill = (
-    x: number,
-    y: number,
-    color: Color,
-    skipHistory = false
-  ): void => {
-    const paintCanvasEl = paintCanvasRef.value;
-    const lineCanvasEl = lineCanvasRef.value;
-    if (!paintCanvasEl || !lineCanvasEl) return;
+interface RegionPath {
+  path: Path2D;
+  bounds: { x: number; y: number; width: number; height: number };
+}
 
-    // WHY: 高頻度なピクセル読み取り（getImageData）の発生が確定しているため、ブラウザ側にソフトウェアレンダリングの最適化を促す
-    const paintCtx = paintCanvasEl.getContext('2d', {
-      willReadFrequently: true,
-    });
-    const lineCtx = lineCanvasEl.getContext('2d', { willReadFrequently: true });
-    if (!paintCtx || !lineCtx) return;
+export function useBucket({ paintCanvasRef, characters }: UseBucketParams) {
+  let sceneReady = false;
+  let regions: ReturnType<typeof createBucketRegions> | null = null;
+  const paths = new Map<number, RegionPath>();
 
-    const width = paintCanvasEl.width;
-    const height = paintCanvasEl.height;
+  function invalidate(): void {
+    sceneReady = false;
+    regions = null;
+    paths.clear();
+  }
 
-    const paintData = paintCtx.getImageData(0, 0, width, height);
-    const lineData = lineCtx.getImageData(0, 0, width, height);
-    const data = paintData.data;
-    const line = lineData.data;
+  // 線画の読み込み・配置変更が終わってから呼ぶ。ズームやパンでは呼ばない。
+  function prepareScene(): void {
+    invalidate();
+    sceneReady = true;
+  }
 
-    const stack: [number, number][] = [[Math.floor(x), Math.floor(y)]];
-    const visited = new Uint8Array(width * height);
-
-    const fillR = color.r;
-    const fillG = color.g;
-    const fillB = color.b;
-    const fillA = Math.floor(color.a * 255);
-
-    const startIndex = (Math.floor(y) * width + Math.floor(x)) * 4;
-    const startR = data[startIndex];
-    const startG = data[startIndex + 1];
-    const startB = data[startIndex + 2];
-    const startA = data[startIndex + 3];
-
-    // WHY: 走査中のピクセルが境界（壁）に触れているか、または塗り対象の同系色かを高速に判定するインライン関数
-    const matchColor = (i: number): boolean => {
-      // WHY: lineCanvasのalphaを境界として扱い、絶対に塗らない
-      if (line[i + 3] > 0) return false;
-
-      // WHY: 完全透明領域は新規領域として塗り対象
-      if (data[i + 3] === 0) return true;
-
-      const tolerance = 10;
-
-      // WHY: 完全一致ではなく誤差許容で自然な塗り領域を作る
-      return (
-        Math.abs(data[i] - startR) <= tolerance &&
-        Math.abs(data[i + 1] - startG) <= tolerance &&
-        Math.abs(data[i + 2] - startB) <= tolerance &&
-        Math.abs(data[i + 3] - startA) <= tolerance
-      );
-    };
-
-    // --- Flood Fill 走査ループ（スタックDFS） -----------
-    while (stack.length) {
-      const [px, py] = stack.pop()!;
-      if (px < 0 || py < 0 || px >= width || py >= height) continue;
-
-      const idx = py * width + px;
-      if (visited[idx]) continue;
-      visited[idx] = 1;
-
-      const i = idx * 4;
-      if (!matchColor(i)) continue;
-
-      data[i] = fillR;
-      data[i + 1] = fillG;
-      data[i + 2] = fillB;
-      data[i + 3] = fillA;
-
-      // WHY: 4方向探索で領域を拡張（スタック方式によりJavaScriptの最大再帰エラーを確実に回避）
-      stack.push([px + 1, py]);
-      stack.push([px - 1, py]);
-      stack.push([px, py + 1]);
-      stack.push([px, py - 1]);
+  function getRegions() {
+    if (!sceneReady) return null;
+    const canvas = paintCanvasRef.value;
+    if (!canvas || !canvas.width || !canvas.height || !characters.length ||
+        characters.some((ch) => !ch.img.complete || !ch.img.naturalWidth)) return null;
+    if (regions && regions.width === canvas.width && regions.height === canvas.height) {
+      return regions;
     }
-
-    paintCtx.putImageData(paintData, 0, 0);
-
-    // --- 履歴保存（Undo / Redo同期） -------------------
-    if (!skipHistory) {
-      painterStore.addAction({
-        type: 'bucket',
-        startPoint: { x, y },
-        fillColor: color,
-      });
+    paths.clear();
+    const line = document.createElement('canvas');
+    line.width = canvas.width;
+    line.height = canvas.height;
+    const ctx = line.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return null;
+    // 表示用 lineCanvas はズーム済みなので読み取らない。
+    for (const ch of characters) {
+      ctx.drawImage(ch.img, ch.x, ch.y, ch.width, ch.height);
     }
-  };
+    regions = createBucketRegions(ctx.getImageData(0, 0, line.width, line.height));
+    return regions;
+  }
 
-  return { bucketFill };
+  function getRegionAt(point: Point): number | null {
+    return getRegions()?.getRegionAt(point) ?? null;
+  }
+
+  function getPath(point: Point): RegionPath | null {
+    const engine = getRegions();
+    const id = engine?.getRegionAt(point);
+    if (!engine || id == null) return null;
+    const cached = paths.get(id);
+    if (cached) return cached;
+
+    // STEP 2 の検証済み領域と縁補完をそのまま使用。
+    const mask = new ImageData(engine.width, engine.height);
+    const result = engine.fillRegion(mask, point, { r: 255, g: 255, b: 255, a: 1 });
+    if (!result) return null;
+    const bounds = result.dirtyRect;
+    const path = new Path2D();
+    // 連続したピクセルを横方向の矩形にまとめる。
+    // 保存するのは描画パスのみ。Canvas 全体の ImageData は保持しない。
+    for (let y = bounds.y; y < bounds.y + bounds.height; y++) {
+      let x = bounds.x;
+      const end = bounds.x + bounds.width;
+      while (x < end) {
+        if (!mask.data[(y * engine.width + x) * 4 + 3]) { x++; continue; }
+        const start = x++;
+        while (x < end && mask.data[(y * engine.width + x) * 4 + 3]) x++;
+        path.rect(start, y, x - start, 1);
+      }
+    }
+    const value = { path, bounds };
+    paths.set(id, value);
+    return value;
+  }
+
+  /** drawAction から呼ぶ描画専用 API。現在の transform をそのまま利用。 */
+  function drawBucket(x: number, y: number, color: Color, targetCtx?: CanvasRenderingContext2D): void {
+    if (!color || ![color.r, color.g, color.b, color.a].every(Number.isFinite)) return;
+    const ctx = targetCtx ?? paintCanvasRef.value?.getContext('2d');
+    if (!ctx) return;
+    const region = getPath({ x, y });
+    if (!region) return;
+    const a = Math.round(Math.max(0, Math.min(1, color.a)) * 255) / 255;
+    const channel = (v: number) => Math.round(Math.max(0, Math.min(255, v)));
+    ctx.save();
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = 1;
+    // 半透明の色でも以前のブラシ・バケツ色を残さず置換する。
+    if (a < 1) {
+      ctx.save();
+      ctx.clip(region.path);
+      const b = region.bounds;
+      ctx.clearRect(b.x, b.y, b.width, b.height);
+      ctx.restore();
+    }
+    if (a > 0) {
+      ctx.fillStyle = `rgba(${channel(color.r)},${channel(color.g)},${channel(color.b)},${a})`;
+      ctx.fill(region.path);
+    }
+    ctx.restore();
+  }
+
+  return { prepareScene, invalidate, getRegionAt, drawBucket };
 }

@@ -30,18 +30,8 @@ export function useCoordinate({
 }: UseCoordinateParams) {
   // --- 基本座標変換（描画基準座標） --------------------
   function getEventPos(e: MouseEvent | TouchEvent): Position {
-    if (!paintCanvas.value) return { x: 0, y: 0 };
-
-    const rect = paintCanvas.value.getBoundingClientRect();
-
-    const x = 'touches' in e ? e.touches[0].clientX : e.clientX;
-    const y = 'touches' in e ? e.touches[0].clientY : e.clientY;
-
-    // WHY: screen座標 → canvas座標へ変換（scale + pan補正）
-    return {
-      x: (x - rect.left) / scale.value - panX.value,
-      y: (y - rect.top) / scale.value - panY.value,
-    };
+    const input = 'touches' in e ? (e.touches[0] ?? e.changedTouches[0]) : e;
+    return input ? toWorld(input, false) ?? { x: 0, y: 0 } : { x: 0, y: 0 };
   }
 
   // --- 代替座標変換（簡易版） -------------------------
@@ -50,12 +40,14 @@ export function useCoordinate({
 
     const rect = paintCanvas.value.getBoundingClientRect();
     const s = scale?.value || 1;
+    const fx = rect.width ? paintCanvas.value.width / rect.width : 1;
+    const fy = rect.height ? paintCanvas.value.height / rect.height : 1;
 
     // touch優先
     if ('touches' in e && e.touches.length > 0) {
       return {
-        x: (e.touches[0].clientX - rect.left) / s,
-        y: (e.touches[0].clientY - rect.top) / s,
+        x: (e.touches[0].clientX - rect.left) * fx / s,
+        y: (e.touches[0].clientY - rect.top) * fy / s,
       };
     }
 
@@ -74,12 +66,29 @@ export function useCoordinate({
           : 0;
 
     return {
-      x: offsetX / s,
-      y: offsetY / s,
+      x: offsetX * fx / s,
+      y: offsetY * fy / s,
     };
   }
 
+  // ブラシとバケツでCSS表示倍率とズーム・パンの逆変換を共用。
+  function toWorld(input: { clientX: number; clientY: number }, restrict: boolean): Point | null {
+    const canvas = paintCanvas.value;
+    if (!canvas || scale.value <= 0) return null;
+    const rect = canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    const x = (input.clientX - rect.left) * canvas.width / rect.width;
+    const y = (input.clientY - rect.top) * canvas.height / rect.height;
+    if (restrict && (x < 0 || y < 0 || x >= canvas.width || y >= canvas.height)) return null;
+    return { x: (x - panX.value) / scale.value, y: (y - panY.value) / scale.value };
+  }
+
+  function getBucketPoint(input: { clientX: number; clientY: number }): Point | null {
+    return toWorld(input, true);
+  }
+
   return {
+    getBucketPoint,
     getEventPos,
     getTransformedPos,
   };

@@ -3,6 +3,7 @@
     <Toolbar
       v-model:showColorPicker="showColorPicker"
       v-model:isEraser="isEraser"
+      v-model:isBucket="isBucket"
       v-model:brushType="brushType"
       v-model:brushSize="brushSize"
       v-model:eraserSize="eraserSize"
@@ -18,6 +19,7 @@
       ref="canvasManagerRef"
       :characters="characters"
       :is-eraser="isEraser"
+      :is-bucket="isBucket"
       :brush-type="brushType"
       :brush-size="brushSize"
       :eraser-size="eraserSize"
@@ -48,6 +50,7 @@ const colorStore = useColorStore();
 const isPainting = ref(false);
 const showColorPicker = ref(false);
 const isEraser = ref(false);
+const isBucket = ref(false);
 const brushSize = ref(20);
 const eraserSize = ref(30);
 const brushType = ref<BrushType>('normal');

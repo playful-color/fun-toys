@@ -60,10 +60,13 @@ export function useCharacterRenderer({
   const drawAllCharacters = (): void => {
     if (!lineCtx || !lineCanvas.value) return;
 
+    // clearRect は等倍で実行し、パン後も古い線画を残さない。
+    lineCtx.setTransform(1, 0, 0, 1, 0, 0);
     lineCtx.clearRect(0, 0, lineCanvas.value.width, lineCanvas.value.height);
+    lineCtx.setTransform(scale.value, 0, 0, scale.value, panX.value, panY.value);
 
     characters.forEach((ch: Character) => {
-      if (ch.img.complete) {
+      if (ch.img.complete && ch.img.naturalWidth > 0) {
         lineCtx!.drawImage(ch.img, ch.x, ch.y, ch.width, ch.height);
       }
     });

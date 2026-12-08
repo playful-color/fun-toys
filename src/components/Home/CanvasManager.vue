@@ -1,6 +1,6 @@
 <template>
   <div class="canvas-viewport">
-    <div v-if="cursorVisible" :style="cursorStyle" class="mobile-cursor"></div>
+    <div v-if="cursorVisible && !props.isBucket" :style="cursorStyle" class="mobile-cursor"></div>
     <div class="canvas-container" ref="canvasWrapper">
       <canvas
         ref="lineCanvas"
@@ -14,7 +14,7 @@
         @mousemove="draw"
         @mouseup="stopDrawing"
         @mouseleave="stopDrawing"
-        :style="{ cursor: brushCursor }"
+        :style="{ cursor: props.isBucket ? 'crosshair' : brushCursor }"
       >
       </canvas>
       <canvas
@@ -35,13 +35,13 @@
  * NOTE:
  * - 描画処理（usePainter）とジェスチャー制御（useTouchGestures）が相互に依存し合うハブ構造。
  * - `onMounted` 時に演出用の独立した `requestAnimationFrame` アニメーションループを起動する。
- * - PC/SP切り替え時に `toDataURL` で既存のペイント状態を一度退避して復元する特殊なリサイズ・デバイス適合ロジックを搭載。
+ * - 線画切替後に履歴と領域キャッシュを同期し、古い描画画像の復元を防止する。
  * - イベントリスナーの解除漏れによるメモリリークを防ぐため、ライフサイクル管理を徹底する。
  *
  * TODO: `onUnmounted` での `resize` 系のグローバルイベントリスナー解除、Canvas保存ロジックの外部共通関数化。
  */
 import { ref, computed, onMounted, onUnmounted, nextTick, type Ref } from 'vue';
-import type { Color, Character, BrushType } from '@/types/painter';
+import type { Color, Character, BrushType, PaintingScene } from '@/types/painter';
 import { useBrushCursor } from '@/composables/home/useBrushCursor';
 import { usePainter } from '@/composables/home/usePainter';
 import { useCanvas } from '@/composables/home/useCanvas';
@@ -54,6 +54,7 @@ import { useSparkEffect } from '@/effects/useSparkEffect';
 interface Props {
   characters: Character[];
   isEraser: boolean;
+  isBucket: boolean;
   brushSize: number;
   eraserSize: number;
   selectedColor: Color;
@@ -97,6 +98,16 @@ const { initCtx, centerAllCharacters, drawAllCharacters } =
     panY,
   });
 
+const { measureWrapper, setDocumentSize, fitToWrapper, displayLayout, clampPan } = useCanvas(
+  props,
+  canvasWrapper,
+  lineCanvas,
+  paintCanvas,
+  scale,
+  panX,
+  panY
+);
+
 const {
   brushCursor,
   cursorPos,
@@ -112,6 +123,7 @@ const {
   selectedColor: computed(() => props.selectedColor),
   isMobile,
   isPinching,
+  displayLayout,
   canvasRect: computed(() => {
     const rect = paintCanvas.value?.getBoundingClientRect();
     return rect ?? { left: 0, top: 0, width: 0, height: 0 };
@@ -121,16 +133,6 @@ const {
   scale,
 });
 
-const { resizeCanvasToWrapper, clampPan } = useCanvas(
-  props,
-  canvasWrapper,
-  lineCanvas,
-  paintCanvas,
-  scale,
-  panX,
-  panY
-);
-
 //usePainter から動的に結合する命令的 API 群
 let startDrawing: ((e: MouseEvent | TouchEvent) => void) | undefined;
 let draw: ((e: MouseEvent | TouchEvent) => void) | undefined;
@@ -139,72 +141,76 @@ let isPainting: Ref<boolean> | undefined;
 let undo: (() => void) | undefined;
 let redo: (() => void) | undefined;
 let resetPaint: (() => void) | undefined;
+let refreshScene: (() => void) | undefined;
 
 let lineCtx: CanvasRenderingContext2D | null = null;
-let resizeTimer: ReturnType<typeof setTimeout> | null = null;
+let resizeObserver: ResizeObserver | null = null;
+let prepareDocument: ((key: string, width: number, height: number) => PaintingScene) | undefined;
+let disposed = false;
+let sceneNeedsInit = false;
 
 // --- リサイズ・デバイス最適化ロジック ----------------
+// 表示サイズの変更だけでは線画・描画履歴・領域キャッシュを再生成しない。
 const handleResize = (): void => {
-  resizeCanvasToWrapper();
-  centerAllCharacters();
-  drawAllCharacters();
+  fitToWrapper(sparkCanvas.value);
   updateBrushCursor();
 };
+
+// 初回ロード・線画切替時だけ基準サイズと中央位置を確定する。
+function initializeScene(): void {
+  if (disposed || !prepareDocument) return;
+  const size = measureWrapper();
+  const ch = props.characters[0];
+  if (!size || !ch?.img.complete || !ch.img.naturalWidth) {
+    sceneNeedsInit = true;
+    return;
+  }
+  sceneNeedsInit = false;
+  const key = `${isMobile.value ? 'sp' : 'pc'}:${ch.img.src}`;
+  const scene = prepareDocument(key, size.width, size.height);
+  setDocumentSize(scene);
+  if (sparkCanvas.value) {
+    sparkCanvas.value.width = scene.width;
+    sparkCanvas.value.height = scene.height;
+  }
+  clampPan();
+  centerAllCharacters();
+  drawAllCharacters();
+  refreshScene?.();
+  handleResize();
+  canvasReady.value = true;
+}
 
 const switchDevice = (): void => {
   if (!paintCanvas.value) return;
 
   canvasReady.value = false;
 
-  // WHY: デバイス変更（リサイズ）でCanvasが初期化されるため、現在のペイント内容を一度画像（DataURL）としてメモリに退避させる
-  const paintData = paintCanvas.value.toDataURL();
-
-  resizeCanvasToWrapper();
-
+  // PC/SP切替で線画が変わるため、旧線画の画像を復元しない。
   changeRandomCharacter({
     resetPaint,
     characters: props.characters,
     onAfterChange: async () => {
       await nextTick();
-
-      handleResize();
-      drawAllCharacters();
-      updateBrushCursor();
-
-      canvasReady.value = true;
+      initializeScene();
     },
   });
-
-  centerAllCharacters();
-
-  const img = new Image();
-  img.src = paintData;
-
-  img.onload = () => {
-    if (!paintCanvas.value) return;
-
-    const ctx = paintCanvas.value.getContext('2d');
-    if (!ctx) return;
-
-    // WHY: 退避させていたペイント画像を、新しくリサイズされたクリーンなCanvasへ等倍座標で完全に描き戻して復元するため
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.clearRect(0, 0, paintCanvas.value.width, paintCanvas.value.height);
-    ctx.drawImage(img, 0, 0, paintCanvas.value.width, paintCanvas.value.height);
-    canvasReady.value = true;
-  };
 };
 
 const handleResizeDevice = (): void => {
   const wasMobile = isMobile.value;
   isMobile.value = window.innerWidth <= 768;
 
-  if (wasMobile !== isMobile.value) {
+  if (wasMobile !== isMobile.value && canvasReady.value) {
     switchDevice();
+    return;
   }
+  if (sceneNeedsInit) initializeScene();
+  else if (canvasReady.value) handleResize();
 };
 
 const changeCharacterFromButton = (): void => {
-  if (isPainting?.value) return;
+  if (!canvasReady.value || isPainting?.value) return;
 
   canvasReady.value = false;
 
@@ -213,19 +219,14 @@ const changeCharacterFromButton = (): void => {
     characters: props.characters,
     onAfterChange: async () => {
       await nextTick();
-
-      handleResize();
-      drawAllCharacters();
-      updateBrushCursor();
-      canvasReady.value = true;
+      initializeScene();
     },
   });
 };
 
 defineExpose({ changeRandomCharacter: changeCharacterFromButton });
 
-window.addEventListener('resize', handleResizeDevice);
-window.addEventListener('orientationchange', handleResizeDevice);
+
 
 // --- 画像出力（ダウンロード） -----------------------
 const saveImage = (): void => {
@@ -261,7 +262,12 @@ onMounted(() => {
   initialScale.value = scale.value;
 
   initCtx();
-  handleResize();
+  window.addEventListener('resize', handleResizeDevice);
+  window.addEventListener('orientationchange', handleResizeDevice);
+  if (typeof ResizeObserver !== 'undefined' && canvasWrapper.value) {
+    resizeObserver = new ResizeObserver(handleResizeDevice);
+    resizeObserver.observe(canvasWrapper.value);
+  }
 
   // --- スパークエフェクト専用駆動ループ ---
   const canvas = sparkCanvas.value;
@@ -301,6 +307,7 @@ onMounted(() => {
 
   const painter = usePainter({
     paintCanvas,
+    characters: props.characters,
     isEraser: computed(() => props.isEraser),
     brushType: computed(() => props.brushType),
     brushSize: computed(() => props.brushSize),
@@ -313,13 +320,25 @@ onMounted(() => {
     isMobile,
   });
 
-  startDrawing = painter.startDrawing;
+  startDrawing = (e) => {
+    if (!canvasReady.value) return;
+    if (props.isBucket) {
+      if (canvasReady.value && e instanceof MouseEvent && e.button === 0) {
+        emit('closePalette');
+        painter.fillBucketAt(e);
+      }
+      return;
+    }
+    painter.startDrawing(e);
+  };
   draw = painter.draw;
   stopDrawing = painter.stopDrawing;
   isPainting = painter.isPainting;
   undo = painter.undo;
   redo = painter.redo;
   resetPaint = painter.resetPaint;
+  refreshScene = painter.refreshScene;
+  prepareDocument = painter.prepareDocument;
 
   const { handleTouchStart, handleTouchMove, handleTouchEnd } =
     useTouchGestures({
@@ -328,24 +347,36 @@ onMounted(() => {
       draw,
       stopDrawing,
       isPainting,
-      updateCursorPosition,
+      updateCursorPosition: (e, options) => {
+        if (props.isBucket) {
+          hideCursor();
+          return;
+        }
+        updateCursorPosition(e, options);
+      },
       hideCursor,
       panX,
       panY,
       scale,
       clampPan,
+      isBucket: computed(() => props.isBucket),
+      onBucketTap: (touch) => {
+        if (!canvasReady.value) return;
+        emit('closePalette');
+        painter.fillBucketAt(touch);
+      },
     });
 
-  canvasWrapper.value?.addEventListener('touchstart', handleTouchStart, {
+  paintCanvas.value?.addEventListener('touchstart', handleTouchStart, {
     passive: false,
   });
-  canvasWrapper.value?.addEventListener('touchmove', handleTouchMove, {
+  paintCanvas.value?.addEventListener('touchmove', handleTouchMove, {
     passive: false,
   });
-  canvasWrapper.value?.addEventListener('touchend', handleTouchEnd, {
+  paintCanvas.value?.addEventListener('touchend', handleTouchEnd, {
     passive: false,
   });
-  canvasWrapper.value?.addEventListener('touchcancel', handleTouchEnd, {
+  paintCanvas.value?.addEventListener('touchcancel', handleTouchEnd, {
     passive: false,
   });
 
@@ -353,9 +384,17 @@ onMounted(() => {
   emit('updateSaveImage', saveImage);
 
   const img = new Image();
-  img.src = loadRandomCharacterOnce();
-
-  img.onload = () => {
+  let imageIsMobile = isMobile.value;
+  img.onload = async () => {
+    await painter.ready;
+    if (disposed) return;
+    // 初期復元中にPC/SPの境界をまたいだ場合は、今の端末用画像でやり直す。
+    if (imageIsMobile !== isMobile.value) {
+      imageIsMobile = isMobile.value;
+      painter.resetPaint();
+      img.src = loadRandomCharacterOnce();
+      return;
+    }
     props.characters.splice(0, props.characters.length, {
       img,
       x: 0,
@@ -365,14 +404,15 @@ onMounted(() => {
         (isMobile.value ? 400 : 1000) * (img.naturalHeight / img.naturalWidth),
     });
 
-    handleResize();
-    updateBrushCursor();
-    canvasReady.value = true;
+    initializeScene();
   };
+  img.src = loadRandomCharacterOnce();
 });
 
 // --- クリーンアップ --------------------------------
 onUnmounted(() => {
+  disposed = true;
+  resizeObserver?.disconnect();
   window.removeEventListener('resize', handleResizeDevice);
   window.removeEventListener('orientationchange', handleResizeDevice);
 });

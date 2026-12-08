@@ -4,7 +4,7 @@
       <div class="color_wraper" v-show="showColorPicker" :style="pickerStyle">
         <ColorPicker />
 
-        <div class="brush_tools">
+        <div v-if="!isBucket" class="brush_tools">
           <button
             @click="emit('update:brushType', 'normal')"
             :class="{
@@ -38,6 +38,8 @@
         ref="brushBtn"
         @click="onBrushClick"
         class="brush-btn icon-button"
+        :class="{ 'tool-active': !isEraser && !isBucket }"
+        :aria-pressed="!isEraser && !isBucket"
       >
         <font-awesome-icon
           :icon="brushIcon"
@@ -46,22 +48,37 @@
         <span class="label">ブラシ</span>
       </button>
       <button
-        @click="localIsEraser = true"
-        :class="['icon-button', { active: localIsEraser }]"
+        ref="bucketBtn"
+        @click="onBucketClick"
+        class="icon-button"
+        :class="{ 'tool-active': isBucket }"
+        :aria-pressed="isBucket"
+        aria-label="バケツ"
+      >
+        <font-awesome-icon
+          icon="fill-drip"
+          :style="{ color: brushIconColor }"
+        />
+        <span class="label">バケツ</span>
+      </button>
+      <button
+        @click="onEraserClick"
+        :class="['icon-button', { active: localIsEraser, 'tool-active': localIsEraser }]"
+        :aria-pressed="localIsEraser"
       >
         <font-awesome-icon icon="eraser" />
         <span class="label">消しゴム</span>
       </button>
 
       <input
-        v-if="!isMobile && !localIsEraser"
+        v-if="!isMobile && !localIsEraser && !isBucket"
         type="range"
         v-model.number="localBrushSize"
         min="5"
         max="100"
       />
 
-      <div v-if="isMobile && !isEraser" class="size-control">
+      <div v-if="isMobile && !isEraser && !isBucket" class="size-control">
         <button @click="changeSize(5)" class="icon-button">
           <font-awesome-icon icon="plus" />
         </button>
@@ -152,6 +169,7 @@ const props = defineProps<{
   isPainting: boolean;
   showColorPicker: boolean;
   isEraser: boolean;
+  isBucket: boolean;
   brushSize: number;
   brushType: BrushType;
   eraserSize: number;
@@ -165,6 +183,7 @@ const emit = defineEmits<{
   (e: 'update:brushType', val: BrushType): void;
   (e: 'update:eraserSize', val: number): void;
   (e: 'update:isEraser', val: boolean): void;
+  (e: 'update:isBucket', val: boolean): void;
   (e: 'update:showColorPicker', val: boolean): void;
   (e: 'randomCharacter'): void;
 }>();
@@ -181,14 +200,33 @@ const brushIconColor = computed(() => {
 
 // --- カラーピッカー制御 -----------------------------
 function onBrushClick() {
+  const wasBucket = props.isBucket;
   if (localIsEraser.value) localIsEraser.value = false;
+  emit('update:isBucket', false);
 
-  const next = !props.showColorPicker;
+  const next = wasBucket || !props.showColorPicker;
   emit('update:showColorPicker', next);
 
   if (next && brushBtn.value) {
     updatePickerPosition(brushBtn.value);
   }
+}
+
+function onBucketClick() {
+  const next = !props.isBucket || !props.showColorPicker;
+  localIsEraser.value = false;
+  emit('update:isBucket', true);
+  emit('update:showColorPicker', next);
+
+  if (next && bucketBtn.value) {
+    updatePickerPosition(bucketBtn.value);
+  }
+}
+
+function onEraserClick() {
+  emit('update:isBucket', false);
+  localIsEraser.value = true;
+  emit('update:showColorPicker', false);
 }
 
 // --- 双方向バインド状態 -----------------------------
@@ -223,6 +261,7 @@ watch(
 );
 
 const brushBtn = ref<HTMLElement | null>(null);
+const bucketBtn = ref<HTMLElement | null>(null);
 const toolbar = ref<HTMLElement | null>(null);
 const canvasEl = ref<HTMLElement | null>(null);
 
@@ -328,6 +367,10 @@ const updateToolbarPosition = () => {
       border: none;
       background: none;
       cursor: pointer;
+      &.tool-active {
+        background: rgba(0, 0, 0, 0.08);
+        border-radius: 6px;
+      }
     }
   }
   .not-selected {
