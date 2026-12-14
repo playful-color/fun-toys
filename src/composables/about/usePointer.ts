@@ -1,226 +1,151 @@
-import { ref } from 'vue';
+import { onMounted, onBeforeUnmount, type Ref } from 'vue';
 
-/** マルチタッチ対応の指ごとの個別状態モデル：タップ判定や投げる（Throw）計算に必要な開始時の時間と軌跡を保持 */
-interface TouchState {
-  id: number;
+// ポインターごとの操作開始位置・開始時刻
+interface PointerState {
   startX: number;
   startY: number;
-  x: number;
-  y: number;
   startTime: number;
 }
 
-/** 入力ジェスチャー制御（usePointerEvent等）への入力パラメータ：各種判定閾値と、検出時の同期コールバックAPI */
+// ポインター操作時のコールバック
 interface UsePointerOptions {
-  onTap?: (x: number, y: number) => void;
-  onThrow?: (x: number, y: number, dx: number, dy: number) => void;
-  onDown?: (e: Event) => void;
-  tapDistanceThreshold?: number;
-  throwDistanceThreshold?: number;
-  tapTimeThreshold?: number;
+  onHit: (x: number, y: number) => boolean;
+  onTap: (x: number, y: number) => void;
+  onThrow: (x: number, y: number, dx: number, dy: number) => void;
 }
 
-// =======================================
-// Composable
-// =======================================
+// ==================================================
+// ポインター操作管理
+// ==================================================
+// 修正内容：
+// useCanvas と useBalls に分散していた操作処理を
+// usePointer に集約。
+//
+// 改善効果：
+// ・ポインター処理の重複を解消
+// ・未使用のイベント処理を削減
+// ・操作判定と描画処理の責務を分離
+// ・画面遷移時にイベントと操作状態を解除
+// ・操作キャンセル時の不要な状態保持を防止
+//
+// 既存機能への影響：
+// タップ・フリックの判定条件、座標補正、
+// マルチタッチ、ボールの削除条件を維持。
+// ==================================================
+export function usePointer(
+  canvasRef: Ref<HTMLCanvasElement | null>,
+  { onHit, onTap, onThrow }: UsePointerOptions
+) {
+  const pointerStates = new Map<number, PointerState>();
 
-export function usePointer({
-  onTap = () => {},
-  onThrow = () => {},
-  onDown = () => {},
-  tapDistanceThreshold = 20,
-  throwDistanceThreshold = 40,
-  tapTimeThreshold = 300,
-}: UsePointerOptions) {
-  const touchStates = new Map<number, TouchState>();
+  const TAP_DISTANCE_THRESHOLD = 20;
+  const TAP_TIME_THRESHOLD = 300;
+  const THROW_DISTANCE_THRESHOLD = 40;
+  const TAP_OFFSET = 80;
 
-  const dragInProgress = ref<boolean>(false);
-  const lastDragTime = ref<number>(0);
+  // イベント解除用のCanvas要素
+  let canvasEl: HTMLCanvasElement | null = null;
 
   // ==================================================
   // 座標取得
   // ==================================================
+  const getPosition = (e: PointerEvent) => {
+    const canvas = canvasRef.value;
+    if (!canvas) return null;
 
-  const getPos = (e: PointerLikeEvent) => {
-    const target = e.currentTarget as HTMLElement;
-    const rect = target.getBoundingClientRect();
+    const rect = canvas.getBoundingClientRect();
 
-    let x = 0;
-    let y = 0;
-
-    if (e instanceof PointerEvent || e instanceof MouseEvent) {
-      x = e.clientX - rect.left;
-      y = e.clientY - rect.top;
-    } else if (e instanceof TouchEvent && e.touches.length > 0) {
-      x = e.touches[0].clientX - rect.left;
-      y = e.touches[0].clientY - rect.top;
-    }
-
-    return { x, y };
-  };
-
-  // ==================================================
-  // 状態更新
-  // ==================================================
-
-  const updateTouchState = (id: number, partial: Partial<TouchState>) => {
-    const prev = touchStates.get(id);
-
-    const next: TouchState = {
-      id,
-      startX: prev?.startX ?? 0,
-      startY: prev?.startY ?? 0,
-      x: prev?.x ?? 0,
-      y: prev?.y ?? 0,
-      startTime: prev?.startTime ?? Date.now(),
-      ...partial,
+    return {
+      x: e.clientX - rect.left,
+      y: e.clientY - rect.top,
     };
-
-    touchStates.set(id, next);
-  };
-
-  type PointerLikeEvent = PointerEvent | MouseEvent | TouchEvent;
-
-  const getEventId = (e: PointerLikeEvent, touchIndex = 0): number => {
-    if ('pointerId' in e) return e.pointerId; // PointerEvent
-
-    if ('touches' in e && e.touches.length > touchIndex) {
-      return e.touches[touchIndex].identifier; // TouchEvent なら touches[0] の id を返す
-    }
-
-    return 0; // MouseEvent
   };
 
   // ==================================================
-  // 共通ハンドラ
+  // 操作開始
   // ==================================================
+  const startPointer = (e: PointerEvent): void => {
+    const pos = getPosition(e);
+    if (!pos) return;
 
-  const handlePointerTouch =
-    (
-      callback: (
-        e: PointerLikeEvent,
-        pos: { x: number; y: number },
-        state: TouchState
-      ) => void
-    ) =>
-    (e: PointerLikeEvent) => {
-      const id = getEventId(e);
-      const pos = getPos(e);
-
-      updateTouchState(id, {
-        x: pos.x,
-        y: pos.y,
-      });
-
-      const state = touchStates.get(id)!;
-      callback(e, pos, state);
-    };
-
-  // ==================================================
-  // start
-  // ==================================================
-
-  const startPointer = handlePointerTouch((e, pos, state) => {
-    onDown?.(e);
-    e.preventDefault();
-
-    updateTouchState(state.id, {
+    // 指ごとに開始位置と開始時刻を保持
+    pointerStates.set(e.pointerId, {
       startX: pos.x,
       startY: pos.y,
       startTime: Date.now(),
     });
-  });
+  };
 
   // ==================================================
-  // move
+  // 操作終了
   // ==================================================
+  const endPointer = (e: PointerEvent): void => {
+    const state = pointerStates.get(e.pointerId);
+    if (!state) return;
 
-  const movePointer = handlePointerTouch((e, pos, state) => {
-    e.preventDefault();
+    const pos = getPosition(e);
+    if (!pos) return;
 
-    const dx = pos.x - state.startX;
-    const dy = pos.y - state.startY;
+    const { x, y } = pos;
 
-    if (Math.hypot(dx, dy) > 10) {
-      const now = Date.now();
-      if (now - lastDragTime.value > 16) {
-        lastDragTime.value = now;
-      }
-      dragInProgress.value = true;
-    }
-  });
-
-  // ==================================================
-  // end
-  // ==================================================
-
-  const endPointer = handlePointerTouch((e, pos, state) => {
-    e.preventDefault();
-
-    const dx = pos.x - state.startX;
-    const dy = pos.y - state.startY;
-
+    const dx = x - state.startX;
+    const dy = y - state.startY;
     const distance = Math.hypot(dx, dy);
     const time = Date.now() - state.startTime;
 
-    if (distance < tapDistanceThreshold && time < tapTimeThreshold) {
-      const OFFSET_RANGE = 16;
-      const offsetX = (Math.random() - 0.5) * OFFSET_RANGE;
-      const offsetY = (Math.random() - 0.5) * OFFSET_RANGE;
+    // ボールの当たり判定を優先
+    const hitBall = onHit(x, y);
 
-      onTap?.(state.startX + offsetX, state.startY + offsetY);
-    } else if (distance > throwDistanceThreshold) {
-      onThrow?.(state.startX, state.startY, dx, dy);
+    if (!hitBall) {
+      // タップ判定
+      if (distance < TAP_DISTANCE_THRESHOLD && time < TAP_TIME_THRESHOLD) {
+        onTap(
+          x + (Math.random() - 0.5) * TAP_OFFSET,
+          y + (Math.random() - 0.5) * TAP_OFFSET
+        );
+      }
+      // フリック判定
+      else if (distance > THROW_DISTANCE_THRESHOLD) {
+        onThrow(state.startX, state.startY, dx, dy);
+      }
     }
 
-    dragInProgress.value = false;
-    touchStates.delete(state.id);
+    // 操作が終了した指の状態を削除
+    pointerStates.delete(e.pointerId);
+  };
+
+  // ==================================================
+  // 操作キャンセル
+  // ==================================================
+  const cancelPointer = (e: PointerEvent): void => {
+    pointerStates.delete(e.pointerId);
+  };
+
+  // ==================================================
+  // イベント登録
+  // ==================================================
+  onMounted(() => {
+    canvasEl = canvasRef.value;
+    if (!canvasEl || !canvasEl.getContext('2d')) return;
+
+    canvasEl.addEventListener('pointerdown', startPointer);
+    canvasEl.addEventListener('pointerup', endPointer);
+    canvasEl.addEventListener('pointercancel', cancelPointer);
   });
 
-  const cancelPointer = (e: PointerLikeEvent) => {
-    const id = getEventId(e);
-    touchStates.delete(id);
-  };
-
   // ==================================================
-  // イベント一括管理
+  // イベント解除
   // ==================================================
+  onBeforeUnmount(() => {
+    if (canvasEl) {
+      canvasEl.removeEventListener('pointerdown', startPointer);
+      canvasEl.removeEventListener('pointerup', endPointer);
+      canvasEl.removeEventListener('pointercancel', cancelPointer);
 
-  const managePointerTouchEvents = (
-    element: HTMLElement,
-    action: 'add' | 'remove'
-  ) => {
-    const events: (keyof HTMLElementEventMap)[] = [
-      'pointerdown',
-      'pointermove',
-      'pointerup',
-      'pointercancel',
-      'touchstart',
-      'touchmove',
-      'touchend',
-      'touchcancel',
-    ];
+      canvasEl = null;
+    }
 
-    events.forEach((event) => {
-      const handler =
-        event === 'pointerdown' || event === 'touchstart'
-          ? startPointer
-          : event === 'pointermove' || event === 'touchmove'
-            ? movePointer
-            : event === 'pointerup' || event === 'touchend'
-              ? endPointer
-              : cancelPointer;
-
-      element[`${action}EventListener`](event, handler as EventListener);
-    });
-  };
-
-  return {
-    startPointer,
-    movePointer,
-    endPointer,
-    cancelPointer,
-    managePointerTouchEvents,
-    dragInProgress,
-  };
+    // 保持しているすべての操作状態を解除
+    pointerStates.clear();
+  });
 }

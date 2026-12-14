@@ -1,24 +1,27 @@
-import { ref, Ref, onMounted } from 'vue';
+import { ref, onMounted, type Ref } from 'vue';
 import { BALL_SIZE } from '@/config/balls';
 import type { Ball, Effect } from '@/types/ballPlay';
 
-/** 単一ポインター（マウス操作等）のジェスチャー判定用キャッシュ：開始時の座標と時刻を保持 */
-interface PointerState {
-  startX: number;
-  startY: number;
-  startTime: number; // タップやフリック（投げる速度）を計算するための開始タイムスタンプ
-}
-
+// ==================================================
+// Canvas管理
+// ==================================================
+// 修正内容：
+// ポインター操作を usePointer に移管し、
+// ボールの操作関連の引数を削除。
+//
+// 改善効果：
+// ・Canvasの描画と入力処理を分離
+// ・不要な引数と操作状態を削減
+// ・コードの保守性を向上
+//
+// 既存機能への影響：
+// ボールやエフェクトの描画、リサイズ処理は変更なし。
+// ==================================================
 export function useCanvas(
   canvasRef: Ref<HTMLCanvasElement | null>,
   balls: Ref<Ball[]>,
-  effects: Ref<Effect[]>,
-  removeBall: (id: number) => void,
-  addBall: (x: number, y: number) => void,
-  throwBall: (x: number, y: number, dx: number, dy: number) => void,
-  playPon: () => void
+  effects: Ref<Effect[]>
 ) {
-  const pointerStates = new Map<number, PointerState>();
   const ctx = ref<CanvasRenderingContext2D | null>(null);
 
   // ==================================================
@@ -62,95 +65,27 @@ export function useCanvas(
       c.stroke();
     });
 
+    // ==================================================
     // エフェクト描画
-    effects.value.forEach((eff, index) => {
-      if (!c) return;
-
+    // ==================================================
+    // 修正内容：
+    // エフェクトの更新・削除処理を useBalls に移管し、
+    // Canvas側は描画のみを担当する。
+    //
+    // 改善効果：
+    // ・描画処理と状態管理を分離
+    // ・エフェクトの削除処理の重複を解消
+    // ・配列処理中の要素削除による処理漏れを防止
+    //
+    // 既存機能への影響：
+    // エフェクトの描画方法、色、形は変更なし。
+    // ==================================================
+    effects.value.forEach((eff) => {
       c.fillStyle = `rgba(255,255,255,${eff.alpha})`;
       c.beginPath();
       c.arc(eff.x, eff.y, eff.radius, 0, Math.PI * 2);
       c.fill();
-
-      eff.radius += 2;
-      eff.alpha -= 0.05;
-
-      if (eff.alpha <= 0) {
-        effects.value.splice(index, 1);
-      }
     });
-  };
-
-  // ==================================================
-  // Pointer
-  // ==================================================
-
-  const onCanvasPointerDown = (e: PointerEvent): void => {
-    const canvas = canvasRef.value;
-    if (!canvas) return;
-
-    const rect = canvas.getBoundingClientRect();
-
-    pointerStates.set(e.pointerId, {
-      startX: e.clientX - rect.left,
-      startY: e.clientY - rect.top,
-      startTime: Date.now(),
-    });
-  };
-
-  const onCanvasPointerUp = (e: PointerEvent): void => {
-    const canvas = canvasRef.value;
-    if (!canvas) return;
-
-    const state = pointerStates.get(e.pointerId);
-    if (!state) return;
-
-    const rect = canvas.getBoundingClientRect();
-
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
-
-    const dx = x - state.startX;
-    const dy = y - state.startY;
-    const distance = Math.hypot(dx, dy);
-    const time = Date.now() - state.startTime;
-
-    let hitBall = false;
-
-    balls.value.forEach((ball) => {
-      const cx = ball.x + BALL_SIZE / 2;
-      const cy = ball.y + BALL_SIZE / 2;
-
-      if (Math.hypot(cx - x, cy - y) < BALL_SIZE / 2) {
-        removeBall(ball.id);
-        playPon();
-
-        effects.value.push({
-          id: Date.now() + Math.random(),
-          x: cx,
-          y: cy,
-          radius: 10,
-          alpha: 1,
-          color: '#fff',
-        });
-
-        hitBall = true;
-      }
-    });
-
-    if (!hitBall) {
-      if (distance < 20 && time < 300) {
-        const OFFSET = 80;
-
-        addBall(
-          x + (Math.random() - 0.5) * OFFSET,
-          y + (Math.random() - 0.5) * OFFSET
-        );
-      } else if (distance > 40) {
-        throwBall(state.startX, state.startY, dx, dy);
-      }
-    }
-
-    pointerStates.delete(e.pointerId);
   };
 
   // ==================================================
@@ -174,7 +109,6 @@ export function useCanvas(
   // ==================================================
   // マウント
   // ==================================================
-
   onMounted(() => {
     const canvas = canvasRef.value;
     if (!canvas) return;
@@ -185,9 +119,6 @@ export function useCanvas(
     ctx.value = context;
 
     resizeCanvas();
-
-    canvas.addEventListener('pointerdown', onCanvasPointerDown);
-    canvas.addEventListener('pointerup', onCanvasPointerUp);
   });
 
   return {

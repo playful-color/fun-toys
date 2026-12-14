@@ -1,15 +1,59 @@
-import { Ref, ref } from 'vue';
+import { ref, type Ref } from 'vue';
 import type { Ball } from '@/types/ballPlay';
-import { BALL_SIZE, COLORS } from '@/config/balls';
+import {
+  BALL_SIZE,
+  COLORS,
+  BALL_MIN_SPEED,
+  BALL_SPEED_RANGE,
+} from '@/config/balls';
 
 export function useDemo(messageVisible: Ref<boolean>, balls: Ref<Ball[]>) {
-  const demoPlayed = ref(false);
-  let emptySince: number | null = null;
+  // ==================================================
+  // デモ関連の設定
+  // ==================================================
+  // 修正内容：
+  // デモの速度、待機時間、散布数などを定数化。
+  //
+  // 改善効果：
+  // ・設定値の意味を明確化
+  // ・デモ演出の調整を容易にする
+  // ・同じ設定値の重複を解消
+  //
+  // 既存機能への影響：
+  // デモの速度、生成条件、演出タイミングに変更なし。
+  // ==================================================
+
+  // PC・スマホの判定基準
+  const MOBILE_BREAKPOINT = 768;
+
+  // ボールがなくなってからデモが出現するまでの時間（ms）
   const EMPTY_DELAY = 3000;
 
-  const isPC = window.innerWidth > 768;
+  // デモボールの終了判定時間（ms）
+  const DEMO_EXIT_TIMEOUT = 500;
+
+  // 初回デモの移動速度
+  const FIRST_DEMO_PC_SPEED = 6;
+  const FIRST_DEMO_MOBILE_SPEED = 3;
+
+  // メッセージ付近での減速時の速度
+  const FIRST_DEMO_SLOW_SPEED = 1;
+
+  // 通常デモボールの基準速度
+  const NORMAL_DEMO_SPEED = 2;
+
+  // 従来の2回分の移動量を維持する補正倍率
+  const NORMAL_DEMO_MOVE_FACTOR = 2;
+
+  // 初回の散布ボール数
+  const DEMO_SCATTER_COUNT = 8;
+
+  // デモの状態管理
+  const demoPlayed = ref(false);
+  let emptySince: number | null = null;
   let firstDemoBall: Ball | null = null;
-  let firstDemoHandled = false;
+
+  const isPC = window.innerWidth > MOBILE_BREAKPOINT;
 
   // ==================================================
   // 初回デモボール生成
@@ -55,30 +99,73 @@ export function useDemo(messageVisible: Ref<boolean>, balls: Ref<Ball[]>) {
   setMessageTransparency(true);
 
   // ==================================================
-  // 初回デモボールタップ
+  // デモボール削除時の処理
   // ==================================================
-  const handleFirstDemoBallTap = (ball: Ball) => {
-    if (!firstDemoBall || firstDemoHandled) return;
-    if (ball.id === firstDemoBall.id) {
-      firstDemoHandled = true;
-      spawnDemoScatter(ball.x, ball.y);
+  // 修正内容：
+  // デモボール削除時の状態更新と四方散布を一元管理。
+  //
+  // 改善効果：
+  // ・削除済みの初回デモボールの更新処理を防止
+  // ・通常デモボールの自動生成を正常化
+  // ・不要な requestAnimationFrame を削減
+  //
+  // 既存機能への影響：
+  // 最初にデモボールを消した際の8個のボール散布は維持。
+  // 初回デモボールを途中で消した場合は、
+  // メッセージを表示して初回演出を終了する。
+  // ==================================================
+  const handleDemoBallRemoved = (ball: Ball) => {
+    if (!ball.isDemo) return;
 
-      requestAnimationFrame(() => {
-        firstDemoBall!.hit = true;
-        firstDemoBall = null;
-      });
+    // 初回デモボールが削除された場合は管理状態を解除
+    if (firstDemoBall?.id === ball.id) {
+      firstDemoBall = null;
+
+      // メッセージが表示されないままになることを防止
+      messageVisible.value = true;
+      setMessageTransparency(true);
+    }
+
+    // 最初にデモボールを消したときだけ四方散布
+    if (!demoPlayed.value) {
+      demoPlayed.value = true;
+      spawnDemoScatter(ball.x, ball.y);
     }
   };
 
   // ==================================================
   // 初回デモボール更新
   // ==================================================
-  const updateFirstDemoBall = () => {
-    if (!firstDemoBall || firstDemoHandled) return;
+  // 修正内容：
+  // 2回に分かれていた座標更新を useDemo 内で計算し、
+  // 最終的な移動先の座標を反映する方式に変更。
+  //
+  // 改善効果：
+  // ・移動処理の重複を解消
+  // ・初回デモボールの移動管理を一元化
+  // ・速度変更時の処理順序を維持
+  //
+  // 既存機能への影響：
+  // 従来の移動量、減速、メッセージの表示判定を維持。
+  // ==================================================
+  const updateFirstDemoBall = (frameScale: number) => {
+    if (!firstDemoBall) return;
 
     const b = firstDemoBall;
+
+    // 経過時間に応じた移動量を計算
+    const isOnStage = balls.value.some((ball) => ball.id === b.id);
+
+    let x = b.x + (isOnStage ? b.vx * frameScale : 0);
+    let y = b.y + (isOnStage ? b.vy * frameScale : 0);
+
     const messageEl = document.querySelector('.message');
-    if (!messageEl) return;
+
+    if (!messageEl) {
+      b.x = x;
+      b.y = y;
+      return;
+    }
 
     const rect = messageEl.getBoundingClientRect();
     const left = rect.left;
@@ -86,54 +173,65 @@ export function useDemo(messageVisible: Ref<boolean>, balls: Ref<Ball[]>) {
     const top = rect.top + window.scrollY;
     const bottom = rect.bottom + window.scrollY;
 
+    // メッセージとの重なり判定
     let isInsideMessage = false;
-    let isPastMessage = false;
 
-    const isMobile = window.innerWidth <= 768;
+    const isMobile = window.innerWidth <= MOBILE_BREAKPOINT;
 
     if (!isMobile) {
-      b.y = window.innerHeight / 2 - BALL_SIZE / 2;
+      // PC：横方向に移動
+      y = window.innerHeight / 2 - BALL_SIZE / 2;
 
       if (
-        b.x + BALL_SIZE >= left &&
-        b.x <= right &&
-        b.y + BALL_SIZE >= top &&
-        b.y <= bottom
+        x + BALL_SIZE >= left &&
+        x <= right &&
+        y + BALL_SIZE >= top &&
+        y <= bottom
       ) {
-        if (!isInsideMessage) {
-          isInsideMessage = true;
-          messageVisible.value = true;
-        }
+        isInsideMessage = true;
+        messageVisible.value = true;
       }
 
-      if (b.x + BALL_SIZE > right && !isPastMessage) {
-        isPastMessage = true;
+      // メッセージ通過後に透過
+      if (x + BALL_SIZE > right) {
         messageEl.classList.add('transparent');
       }
 
-      b.vx = isInsideMessage ? 1 : b.x < left ? 6 : 6;
+      // メッセージ付近で減速
+      b.vx = isInsideMessage ? FIRST_DEMO_SLOW_SPEED : FIRST_DEMO_PC_SPEED;
+
       b.vy = 0;
     } else {
-      b.x = window.innerWidth / 2 - BALL_SIZE / 2;
+      // スマホ：縦方向に移動
+      x = window.innerWidth / 2 - BALL_SIZE / 2;
 
-      if (b.y + BALL_SIZE >= top && b.y <= top + BALL_SIZE) {
-        if (!isInsideMessage) {
-          isInsideMessage = true;
-          messageVisible.value = true;
-        }
+      if (y + BALL_SIZE >= top && y <= top + BALL_SIZE) {
+        isInsideMessage = true;
+        messageVisible.value = true;
       }
 
-      if (b.y + BALL_SIZE < top - BALL_SIZE && !isPastMessage) {
-        isPastMessage = true;
+      // メッセージ通過後に透過
+      if (y + BALL_SIZE < top - BALL_SIZE) {
         messageEl.classList.add('transparent');
       }
 
-      b.vy = isInsideMessage ? -1 : b.y > bottom ? -3 : -3;
+      // メッセージ付近で減速
+      b.vy = isInsideMessage
+        ? -FIRST_DEMO_SLOW_SPEED
+        : -FIRST_DEMO_MOBILE_SPEED;
+
       b.vx = 0;
     }
 
-    updateBallPosition(b, isMobile);
+    // 速度変更後の移動量にもフレーム補正を適用
+    updateBallPosition(
+      b,
+      isMobile,
+      x + b.vx * frameScale,
+      y + b.vy * frameScale
+    );
 
+    // 画面外に出たボールの終了判定
     if (
       b.x + BALL_SIZE < 0 ||
       b.x > window.innerWidth ||
@@ -142,8 +240,7 @@ export function useDemo(messageVisible: Ref<boolean>, balls: Ref<Ball[]>) {
     ) {
       if (!b.exitTime) b.exitTime = Date.now();
 
-      const timeOut = 500;
-      if (b.exitTime && Date.now() - b.exitTime > timeOut) {
+      if (b.exitTime && Date.now() - b.exitTime > DEMO_EXIT_TIMEOUT) {
         b.hit = true;
         firstDemoBall = null;
         emptySince = Date.now();
@@ -155,10 +252,12 @@ export function useDemo(messageVisible: Ref<boolean>, balls: Ref<Ball[]>) {
   // 四方散布
   // ==================================================
   const spawnDemoScatter = (x: number, y: number) => {
-    const num = 8;
-    for (let i = 0; i < num; i++) {
-      const angle = ((Math.PI * 2) / num) * i;
-      const speed = Math.random() * 1.5 + 0.5;
+    for (let i = 0; i < DEMO_SCATTER_COUNT; i++) {
+      // 散布するボールを等間隔の方向に配置
+      const angle = ((Math.PI * 2) / DEMO_SCATTER_COUNT) * i;
+
+      // 通常のカラーボールと共通の速度設定
+      const speed = Math.random() * BALL_SPEED_RANGE + BALL_MIN_SPEED;
       const newBall: Ball = {
         id: Date.now() + Math.floor(Math.random() * 1000), // number にする
         type: 'target',
@@ -183,8 +282,9 @@ export function useDemo(messageVisible: Ref<boolean>, balls: Ref<Ball[]>) {
       : window.innerHeight - BALL_SIZE;
     const x = isPC ? -BALL_SIZE : window.innerWidth / 2 - BALL_SIZE / 2;
 
-    const vx = isPC ? 2 : 0;
-    const vy = isPC ? 0 : -2;
+    // PCは横方向、スマホは縦方向に移動
+    const vx = isPC ? NORMAL_DEMO_SPEED : 0;
+    const vy = isPC ? 0 : -NORMAL_DEMO_SPEED;
 
     const ball: Ball = {
       id: Date.now(),
@@ -203,10 +303,33 @@ export function useDemo(messageVisible: Ref<boolean>, balls: Ref<Ball[]>) {
     balls.value.push(ball);
   };
 
-  const updateBallPosition = (b: Ball, isMobile: boolean) => {
-    b.x += b.vx;
-    b.y += b.vy;
+  // ==================================================
+  // デモボールの位置更新
+  // ==================================================
+  // 修正内容：
+  // デモボールの移動処理を useDemo に集約し、
+  // 計算済みの移動先座標を反映する方式に変更。
+  //
+  // 改善効果：
+  // ・移動処理の重複を解消
+  // ・不要な座標更新を削減
+  // ・デモボールの移動管理を一元化
+  //
+  // 既存機能への影響：
+  // 従来の移動量を維持することで、
+  // デモボールの速度や演出タイミングを維持する。
+  // ==================================================
+  const updateBallPosition = (
+    b: Ball,
+    isMobile: boolean,
+    nextX: number,
+    nextY: number
+  ) => {
+    // 移動先の座標を反映
+    b.x = nextX;
+    b.y = nextY;
 
+    // 画面外への移動判定
     if (!isMobile) {
       if (b.x >= window.innerWidth && !b.exitTime) b.exitTime = Date.now();
     } else {
@@ -214,17 +337,39 @@ export function useDemo(messageVisible: Ref<boolean>, balls: Ref<Ball[]>) {
     }
   };
 
-  const updateNormalDemoBalls = () => {
-    const isMobile = window.innerWidth <= 768;
+  // ==================================================
+  // 通常デモボール更新
+  // ==================================================
+  // 修正内容：
+  // デモボールの移動量に frameScale を適用。
+  //
+  // 改善効果：
+  // ・端末によるデモボールの移動速度の差を軽減
+  // ・デモ演出の所要時間を安定化
+  //
+  // 既存機能への影響：
+  // 60fpsでの従来の移動速度を維持。
+  // デモの生成条件や終了条件は変更なし。
+  // ==================================================
+  const updateNormalDemoBalls = (frameScale: number) => {
+    const isMobile = window.innerWidth <= MOBILE_BREAKPOINT;
 
     balls.value.forEach((b) => {
       if (!b.isDemo || b.isFirst) return;
 
-      updateBallPosition(b, isMobile);
+      // 従来の移動量を維持しつつフレーム補正を適用
+      updateBallPosition(
+        b,
+        isMobile,
+        b.x + b.vx * NORMAL_DEMO_MOVE_FACTOR * frameScale,
+        b.y + b.vy * NORMAL_DEMO_MOVE_FACTOR * frameScale
+      );
 
+      // 画面外への移動後、一定時間が経過したら終了
       if (b.exitTime) {
-        const timeOut = 500;
-        if (Date.now() - b.exitTime > timeOut) b.hit = true;
+        if (Date.now() - b.exitTime > DEMO_EXIT_TIMEOUT) {
+          b.hit = true;
+        }
       }
     });
 
@@ -250,7 +395,7 @@ export function useDemo(messageVisible: Ref<boolean>, balls: Ref<Ball[]>) {
   return {
     demoPlayed,
     spawnFirstDemoBall,
-    handleFirstDemoBallTap,
+    handleDemoBallRemoved,
     updateFirstDemoBall,
     spawnDemoScatter,
     spawnNormalDemoBall,

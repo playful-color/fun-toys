@@ -63,7 +63,10 @@
       </button>
       <button
         @click="onEraserClick"
-        :class="['icon-button', { active: localIsEraser, 'tool-active': localIsEraser }]"
+        :class="[
+          'icon-button',
+          { active: localIsEraser, 'tool-active': localIsEraser },
+        ]"
         :aria-pressed="localIsEraser"
       >
         <font-awesome-icon icon="eraser" />
@@ -76,6 +79,7 @@
         v-model.number="localBrushSize"
         min="5"
         max="100"
+        aria-label="ブラシの太さ"
       />
 
       <div v-if="isMobile && !isEraser && !isBucket" class="size-control">

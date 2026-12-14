@@ -1,6 +1,10 @@
 <template>
   <div class="canvas-viewport">
-    <div v-if="cursorVisible && !props.isBucket" :style="cursorStyle" class="mobile-cursor"></div>
+    <div
+      v-if="cursorVisible && !props.isBucket"
+      :style="cursorStyle"
+      class="mobile-cursor"
+    ></div>
     <div class="canvas-container" ref="canvasWrapper">
       <canvas
         ref="lineCanvas"
@@ -41,7 +45,12 @@
  * TODO: `onUnmounted` での `resize` 系のグローバルイベントリスナー解除、Canvas保存ロジックの外部共通関数化。
  */
 import { ref, computed, onMounted, onUnmounted, nextTick, type Ref } from 'vue';
-import type { Color, Character, BrushType, PaintingScene } from '@/types/painter';
+import type {
+  Color,
+  Character,
+  BrushType,
+  PaintingScene,
+} from '@/types/painter';
 import { useBrushCursor } from '@/composables/home/useBrushCursor';
 import { usePainter } from '@/composables/home/usePainter';
 import { useCanvas } from '@/composables/home/useCanvas';
@@ -98,15 +107,13 @@ const { initCtx, centerAllCharacters, drawAllCharacters } =
     panY,
   });
 
-const { measureWrapper, setDocumentSize, fitToWrapper, displayLayout, clampPan } = useCanvas(
-  props,
-  canvasWrapper,
-  lineCanvas,
-  paintCanvas,
-  scale,
-  panX,
-  panY
-);
+const {
+  measureWrapper,
+  setDocumentSize,
+  fitToWrapper,
+  displayLayout,
+  clampPan,
+} = useCanvas(props, canvasWrapper, lineCanvas, paintCanvas, scale, panX, panY);
 
 const {
   brushCursor,
@@ -145,7 +152,9 @@ let refreshScene: (() => void) | undefined;
 
 let lineCtx: CanvasRenderingContext2D | null = null;
 let resizeObserver: ResizeObserver | null = null;
-let prepareDocument: ((key: string, width: number, height: number) => PaintingScene) | undefined;
+let prepareDocument:
+  | ((key: string, width: number, height: number) => PaintingScene)
+  | undefined;
 let disposed = false;
 let sceneNeedsInit = false;
 
@@ -225,8 +234,6 @@ const changeCharacterFromButton = (): void => {
 };
 
 defineExpose({ changeRandomCharacter: changeCharacterFromButton });
-
-
 
 // --- 画像出力（ダウンロード） -----------------------
 const saveImage = (): void => {
@@ -452,7 +459,7 @@ onUnmounted(() => {
     }
     &.paint {
       z-index: 1;
-      background: rgba(255, 255, 255, 0.7);
+      background: #ffffff;
     }
     &.spark {
       z-index: 3;

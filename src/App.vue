@@ -74,7 +74,7 @@ function loadingPlayback(): void {
     font-weight: bold;
     font-size: 13px;
     line-height: 1;
-    color: #fff;
+    color: #5c4028;
     background: #d1b38a;
     padding: 5px 10px;
     border-radius: 20px;

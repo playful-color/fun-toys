@@ -39,22 +39,28 @@ import { useSound } from '@/composables/about/useSound';
 import { useDemo } from '@/composables/about/useDemo';
 import { useBalls } from '@/composables/about/useBalls';
 import { useCanvas } from '@/composables/about/useCanvas';
+import { usePointer } from '@/composables/about/usePointer';
+import type { Ball } from '@/types/ballPlay';
+import { BASE_FRAME_TIME } from '@/config/balls';
 import off from '@/assets/images/about/off.png';
 import on from '@/assets/images/about/on.png';
 
 // ==================================================
 // リアクティブデータの定義
 // ==================================================
+// 修正内容：
+// ボールの配列を About.vue で管理し、
+// useBalls と useDemo で共有する。
+//
+// 改善効果：
+// ・useDemo の二重インスタンス化を解消
+// ・デモボールの状態管理を一元化
+// ・Composable 間の責務を明確化
+// ==================================================
 const messageVisible = ref<boolean>(false);
-const demoPlayed = ref<boolean>(false);
+const balls = ref<Ball[]>([]);
 
 const { soundEnabled, playSound, playPon, toggleSound } = useSound();
-
-// ==================================================
-// ボール関連の関数を取得
-// ==================================================
-const { balls, effects, addBall, throwBall, removeBall, updateBalls } =
-  useBalls(messageVisible, playSound, playPon, demoPlayed);
 
 // ==================================================
 // デモ関連の関数を取得
@@ -64,46 +70,137 @@ const {
   updateFirstDemoBall,
   updateNormalDemoBalls,
   checkAndSpawnNormalDemoBall,
+  handleDemoBallRemoved,
 } = useDemo(messageVisible, balls);
+
+// ==================================================
+// ボール関連の関数を取得
+// ==================================================
+const {
+  effects,
+  addBall,
+  throwBall,
+  removeBallsAt,
+  updateBalls,
+  updateEffects,
+} = useBalls(balls, playSound, playPon, handleDemoBallRemoved);
 
 // ==================================================
 // Canvas関連の設定
 // ==================================================
 const canvasRef = ref<HTMLCanvasElement | null>(null);
 
-const { drawCanvas, resizeCanvas } = useCanvas(
-  canvasRef,
-  balls,
-  effects,
-  removeBall,
-  addBall,
-  throwBall,
-  playPon
-);
+const { drawCanvas, resizeCanvas } = useCanvas(canvasRef, balls, effects);
+
+// ==================================================
+// ポインター関連の設定
+// ==================================================
+// 修正内容：
+// ポインター操作を usePointer で一元管理し、
+// ボール操作とCanvas描画の連携を整理。
+//
+// 改善効果：
+// ・各Composableの責務を明確化
+// ・操作処理の重複を解消
+// ・今後の操作機能の追加や修正を容易にする
+//
+// 既存機能への影響：
+// タップ・フリック・マルチタッチの操作仕様を維持。
+// ==================================================
+usePointer(canvasRef, {
+  onHit: removeBallsAt,
+  onTap: addBall,
+  onThrow: throwBall,
+});
 
 // ==================================================
 // ライフサイクル処理
 // ==================================================
+// 修正内容：
+// requestAnimationFrame のIDを保持し、コンポーネントの
+// 破棄時にゲームループを停止する処理を追加。
+//
+// 改善効果：
+// ・画面遷移後の不要なゲームループの継続を防止
+// ・不要なCPU負荷やメモリリークの抑制
+// ・バッテリー消費や発熱の抑制
+// ・画面遷移を繰り返した際の動作安定化
+//
+// 既存機能への影響：
+// ゲームループの停止処理による遊び方の変更なし。
+// ==================================================
+let animationFrameId: number | null = null;
+
+// ==================================================
+// フレームレート補正
+// ==================================================
+// 修正内容：
+// 前回のフレームからの経過時間を取得し、
+// 60fpsを基準とした移動量の補正倍率を算出。
+//
+// 改善効果：
+// ・端末によるボールの移動速度の差を軽減
+// ・エフェクトの再生速度を安定化
+// ・処理停止後の急激な座標移動を防止
+//
+// 既存機能への影響：
+// 60fpsでの従来の移動速度を基準として維持。
+// タップ・フリックなどの操作条件は変更なし。
+// ==================================================
+// 基準フレーム時間は balls.ts の共通設定を使用
+// 急激な移動を防ぐため、経過時間の上限を設定
+const MAX_DELTA_TIME = 1000 / 30;
+
 onMounted(() => {
   window.addEventListener('resize', resizeCanvas);
 
   // 初回デモボール
   spawnFirstDemoBall();
 
+  // 前回のフレーム時刻
+  let previousFrameTime: number | null = null;
+
   // ゲームループ
-  const gameLoop = () => {
-    updateBalls();
-    updateFirstDemoBall();
-    updateNormalDemoBalls();
+  const gameLoop = (currentTime: number) => {
+    // 前回のフレームからの経過時間を取得
+    const deltaTime =
+      previousFrameTime === null
+        ? BASE_FRAME_TIME
+        : Math.min(currentTime - previousFrameTime, MAX_DELTA_TIME);
+
+    previousFrameTime = currentTime;
+
+    // 60fpsを基準とした移動量の補正倍率
+    const frameScale = deltaTime / BASE_FRAME_TIME;
+
+    // 経過時間に応じて各処理を更新
+    updateBalls(frameScale);
+    updateFirstDemoBall(frameScale);
+    updateNormalDemoBalls(frameScale);
     checkAndSpawnNormalDemoBall();
+
+    // エフェクトの状態を更新・削除
+    updateEffects();
+
+    // 更新済みのボールとエフェクトを描画
     drawCanvas();
-    requestAnimationFrame(gameLoop);
+
+    // 次のフレームを予約し、停止用のIDを保持
+    animationFrameId = requestAnimationFrame(gameLoop);
   };
-  requestAnimationFrame(gameLoop);
+
+  // ゲームループを開始
+  animationFrameId = requestAnimationFrame(gameLoop);
 });
 
 onBeforeUnmount(() => {
   window.removeEventListener('resize', resizeCanvas);
+
+  // ゲームループの停止
+  if (animationFrameId !== null) {
+    cancelAnimationFrame(animationFrameId);
+    animationFrameId = null;
+  }
 });
 </script>
 <style lang="scss" scoped>
@@ -210,7 +307,7 @@ onBeforeUnmount(() => {
   left: 10px;
   font-size: 13px;
   line-height: 1;
-  color: #fff;
+  color: #5c4028;
   background: #d1b38a;
   padding: 5px 10px;
   border-radius: 20px;
