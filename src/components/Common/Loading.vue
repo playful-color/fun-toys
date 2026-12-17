@@ -16,19 +16,24 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, type Ref } from 'vue';
+import { ref, onMounted, onBeforeUnmount, watch } from 'vue';
 import { useCanvasSetup } from '@/composables/loading/useCanvasSetup';
 import { useSvgDraw } from '@/composables/loading/useSvgDraw';
 import { useEraser } from '@/composables/loading/useEraser';
 
 import crayonBg from '@/assets/images/home/crayon-bg.jpg';
+// ==================================================
+// メッセージ表示設定
+// ==================================================
+const MESSAGE_DISPLAY_MS = 3000;
+const MESSAGE_OFFSET_Y = 200;
 
 // ==================================================
 // Canvasセットアップ
 // ==================================================
 const { canvasRef, ctx, width, height, isMobile } = useCanvasSetup();
 
-const { drawNext, lastDrawPos } = useSvgDraw({
+const { drawNext } = useSvgDraw({
   canvasRef,
   ctx,
   width,
@@ -41,11 +46,17 @@ const { drawNext, lastDrawPos } = useSvgDraw({
 // ==================================================
 const isFinished = ref<boolean>(false);
 
+// コンポーネントの破棄状態を管理する
+let isUnmounted = false;
+
 const emit = defineEmits<{
   (e: 'finished'): void;
 }>();
 
 const isMessageVisible = ref<boolean>(false);
+
+// メッセージを非表示にするタイマーID
+let messageTimerId: number | null = null;
 
 const messagePos = ref<{ top: number; left: number }>({
   top: 0,
@@ -55,20 +66,56 @@ const messagePos = ref<{ top: number; left: number }>({
 // ==================================================
 // メッセージ表示関数
 // ==================================================
-function showMessageToErase(x: number, y: number): void {
-  if (!canvasRef.value) return;
+// 文字の最後の描画位置と、その時点の画面サイズを保持する
+let messageAnchor: {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+} | null = null;
+
+function updateMessagePosition(): void {
+  if (!canvasRef.value || !messageAnchor) return;
 
   const rect = canvasRef.value.getBoundingClientRect();
 
-  messagePos.value.top = rect.top + y - 100;
-  messagePos.value.left = rect.left + x - 30;
+  // WHY:
+  // リサイズ後の文字の位置に合わせて、
+  // メッセージの表示座標も補正する。
+  const x = messageAnchor.x * (width.value / messageAnchor.width);
+  const y = messageAnchor.y * (height.value / messageAnchor.height);
+
+  // 最後の文字描画位置から上方向にずらして表示する
+  messagePos.value.top = rect.top + y - MESSAGE_OFFSET_Y;
+  messagePos.value.left = rect.left + x;
+}
+
+function showMessageToErase(x: number, y: number): void {
+  if (!canvasRef.value) return;
+
+  messageAnchor = {
+    x,
+    y,
+    width: width.value,
+    height: height.value,
+  };
+
+  updateMessagePosition();
 
   isMessageVisible.value = true;
 
-  setTimeout(() => {
+  messageTimerId = window.setTimeout(() => {
+    // タイマーの処理は実行済みのため、IDをリセットする
+    messageTimerId = null;
+
     isMessageVisible.value = false;
-  }, 3000);
+  }, MESSAGE_DISPLAY_MS);
 }
+
+// メッセージ表示中に画面サイズが変わったら位置を補正する
+watch([width, height], () => {
+  if (isMessageVisible.value) updateMessagePosition();
+});
 
 // ==================================================
 // Canvas完了処理
@@ -81,42 +128,36 @@ function finishCanvas(): void {
 // ==================================================
 // 背景描画関数
 // ==================================================
-let cachedBgImage: HTMLImageElement | null = null;
-
 function drawImageBackground(
   context: CanvasRenderingContext2D,
-  canvasWidth: number,
-  canvasHeight: number,
   src: string
-): Promise<void> {
+): Promise<boolean> {
   return new Promise((resolve) => {
-    if (cachedBgImage) {
-      const pattern = context.createPattern(cachedBgImage, 'repeat');
-
-      if (pattern) {
-        context.fillStyle = pattern;
-        context.fillRect(0, 0, canvasWidth, canvasHeight);
-      }
-
-      resolve();
-      return;
-    }
-
     const img = new Image();
-    img.src = src;
 
     img.onload = () => {
-      cachedBgImage = img;
-
-      const pattern = context.createPattern(img, 'repeat');
-
-      if (pattern) {
-        context.fillStyle = pattern;
-        context.fillRect(0, 0, canvasWidth, canvasHeight);
+      // WHY:
+      // コンポーネント破棄後に背景を描画しないようにする。
+      if (isUnmounted) {
+        resolve(false);
+        return;
       }
 
-      resolve();
+      // 画像の読み込み中にリサイズされた場合も、
+      // 現在のCanvasサイズに合わせて描画する。
+      context.drawImage(img, 0, 0, context.canvas.width, context.canvas.height);
+
+      resolve(true);
     };
+
+    // WHY:
+    // 画像の読み込みに失敗した場合も処理を終了できるようにする。
+    img.onerror = () => {
+      resolve(false);
+    };
+
+    // イベントを登録してから画像の読み込みを開始する
+    img.src = src;
   });
 }
 
@@ -139,14 +180,38 @@ onMounted(async () => {
   if (!ctx.value) return;
 
   // 背景描画
-  await drawImageBackground(ctx.value, width.value, height.value, crayonBg);
+  const hasBackground = await drawImageBackground(ctx.value, crayonBg);
+
+  // コンポーネント破棄後は後続の演出を開始しない
+  if (isUnmounted) return;
+
+  // WHY:
+  // 背景画像の読み込みに失敗した場合は、
+  // ローディングを終了してアプリを操作できるようにする。
+  if (!hasBackground) {
+    finishCanvas();
+    return;
+  }
 
   // SVG描画開始
   drawNext((lastPos) => {
-    showMessageToErase(lastPos.x + 30, lastPos.y - 100);
+    showMessageToErase(lastPos.x, lastPos.y);
 
     startErase();
   });
+});
+
+onBeforeUnmount(() => {
+  // 非同期処理が破棄後に継続しないようにする
+  isUnmounted = true;
+
+  // WHY:
+  // コンポーネント破棄後にメッセージの
+  // 非表示処理が実行されることを防ぐ。
+  if (messageTimerId !== null) {
+    clearTimeout(messageTimerId);
+    messageTimerId = null;
+  }
 });
 </script>
 

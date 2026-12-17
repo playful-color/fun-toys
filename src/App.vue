@@ -20,38 +20,82 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue';
-import { useRoute } from 'vue-router';
+import { ref, onMounted, onBeforeUnmount } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import Header from '@/components/Common/Header.vue';
 import Loading from '@/components/Common/Loading.vue';
+// ローディング体験済みの状態を保存するキー
+const LOADING_PLAYED_KEY = 'loadingPlayed';
 
 // ローディング状態
 const isLoading = ref<boolean>(false);
 
+// ローディング再生時のアニメーションID
+let playbackAnimId: number | null = null;
+
 // ルート情報
 const route = useRoute();
+const router = useRouter();
+
+// コンポーネントの破棄状態
+let isUnmounted = false;
 
 // ローディングをトップページでだけ表示する処理
-onMounted(() => {
-  const hasPlayed = localStorage.getItem('loadingPlayed');
+onMounted(async () => {
+  // WHY:
+  // 初期ルーティング完了前はroute.pathが
+  // '/'になっている場合があるため、完了を待って判定する。
+  await router.isReady();
+
+  if (isUnmounted) return;
+
+  const hasPlayed = localStorage.getItem(LOADING_PLAYED_KEY);
   if (!hasPlayed && route.path === '/') {
     isLoading.value = true;
+  }
+});
+
+onBeforeUnmount(() => {
+  isUnmounted = true;
+
+  // WHY:
+  // コンポーネント破棄後にローディングの
+  // 再生処理が実行されることを防ぐ。
+  if (playbackAnimId !== null) {
+    cancelAnimationFrame(playbackAnimId);
+    playbackAnimId = null;
   }
 });
 
 // ローディングが終わったことを localStorage に保存
 function onLoadingFinished(): void {
   isLoading.value = false;
-  localStorage.setItem('loadingPlayed', 'true');
+  localStorage.setItem(LOADING_PLAYED_KEY, 'true');
 }
 
 // もう一度体験する
 function loadingPlayback(): void {
+  // 再生処理の重複予約を防ぐ
+  if (playbackAnimId !== null) return;
+
   isLoading.value = false;
-  requestAnimationFrame(() => {
+
+  playbackAnimId = requestAnimationFrame(() => {
+    // 予約された処理は実行済みのため、IDをリセットする
+    playbackAnimId = null;
+
     isLoading.value = true;
   });
 }
+onBeforeUnmount(() => {
+  // WHY:
+  // コンポーネント破棄後にローディングの
+  // 再生処理が実行されることを防ぐ。
+  if (playbackAnimId !== null) {
+    cancelAnimationFrame(playbackAnimId);
+    playbackAnimId = null;
+  }
+});
 </script>
 
 <style lang="scss" scoped>

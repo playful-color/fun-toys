@@ -1,5 +1,15 @@
-import { ref, type Ref } from 'vue';
+import { ref, onBeforeUnmount, type Ref } from 'vue';
 import { svgPaths } from '@/utils/svgPaths';
+
+// ==================================================
+// 文字描画設定
+// ==================================================
+const STROKE_COLOR = 'rgba(209,179,138,0.9)';
+const STROKE_WIDTH = 6;
+const MOBILE_TEXT_WIDTH_RATIO = 0.65;
+const DESKTOP_TEXT_WIDTH_RATIO = 0.5;
+const MOBILE_LINE_GAP_RATIO = 0.7;
+const PATH_INTERVAL_MS = 60;
 
 type UseSvgDrawOptions = {
   canvasRef: Ref<HTMLCanvasElement | null>;
@@ -34,6 +44,16 @@ export function useSvgDraw({
   isMobile,
 }: UseSvgDrawOptions) {
   const lastDrawPos = ref<DrawPoint>({ x: 0, y: 0 });
+
+  // SVG描画のアニメーション・タイマー管理
+  // コンポーネント破棄時に予約済みの処理を停止できるよう、
+  // requestAnimationFrameとsetTimeoutのIDを保持する
+  let drawAnimId: number | null = null;
+  let drawTimerId: number | null = null;
+  // 描画開始時の座標系
+  // リサイズ後も同じ描画位置から続けるために保持する
+  let drawWidth = 1;
+  let drawHeight = 1;
 
   // ==================================================
   // Pathデータの処理
@@ -108,8 +128,8 @@ export function useSvgDraw({
   const setDrawingStyle = (): void => {
     if (!ctx.value) return;
 
-    ctx.value.strokeStyle = 'rgba(209,179,138,0.9)';
-    ctx.value.lineWidth = 6;
+    ctx.value.strokeStyle = STROKE_COLOR;
+    ctx.value.lineWidth = STROKE_WIDTH;
     ctx.value.lineCap = 'round';
   };
 
@@ -128,6 +148,18 @@ export function useSvgDraw({
     onFinish?: (pos: DrawPoint) => void
   ): void => {
     if (!ctx.value) return;
+
+    // WHY:
+    // 背景と描画済みの文字はリサイズ時に拡縮されるため、
+    // 残りの文字も描画開始時の座標系から同じ倍率で描画する。
+    const scaleX = width.value / drawWidth;
+    const scaleY = height.value / drawHeight;
+    const hasResized = scaleX !== 1 || scaleY !== 1;
+
+    if (hasResized) {
+      ctx.value.save();
+      ctx.value.scale(scaleX, scaleY);
+    }
 
     ctx.value.beginPath();
 
@@ -149,14 +181,27 @@ export function useSvgDraw({
       if (i === 0) ctx.value.moveTo(x, y);
       else ctx.value.lineTo(x, y);
 
-      lastDrawPos.value = { x, y };
+      lastDrawPos.value = {
+        x: x * scaleX,
+        y: y * scaleY,
+      };
     }
 
     ctx.value.stroke();
+
+    // NOTE:
+    // 拡縮設定を消去処理に引き継がないようにする。
+    if (hasResized) ctx.value.restore();
+
     target.progress += target.speed;
 
     if (target.progress < target.length) {
-      requestAnimationFrame(() =>
+      // 現在のPathの描画が完了していない場合は、
+      // 次のフレームで続きを描画する
+      drawAnimId = requestAnimationFrame(() => {
+        // 予約された処理は実行済みのため、IDをリセットする
+        drawAnimId = null;
+
         drawSegment(
           target,
           scale,
@@ -167,14 +212,22 @@ export function useSvgDraw({
           current,
           line1,
           onFinish
-        )
-      );
+        );
+      });
     } else {
+      // 現在のPathの描画が完了したため、次のPathへ進む
       current++;
 
       if (current < paths.length) {
-        setTimeout(() => {
-          requestAnimationFrame(() =>
+        // Path間に短い間隔を設けることで、
+        // 手書きのような描画演出を維持する
+        drawTimerId = window.setTimeout(() => {
+          // タイマーの処理は実行済みのため、IDをリセットする
+          drawTimerId = null;
+
+          drawAnimId = requestAnimationFrame(() => {
+            drawAnimId = null;
+
             drawSegment(
               paths[current],
               scale,
@@ -185,10 +238,12 @@ export function useSvgDraw({
               current,
               line1,
               onFinish
-            )
-          );
-        }, 60);
+            );
+          });
+        }, PATH_INTERVAL_MS);
       } else {
+        // すべてのPathの描画が完了したら、
+        // 最後に描画した座標を渡して次の演出へ進む
         onFinish?.(lastDrawPos.value);
       }
     }
@@ -199,6 +254,10 @@ export function useSvgDraw({
   // ==================================================
   function drawNext(onFinish?: (pos: DrawPoint) => void): void {
     if (!canvasRef.value || !ctx.value) return;
+
+    // 文字描画開始時の画面サイズを保持する
+    drawWidth = width.value;
+    drawHeight = height.value;
 
     const paths = processPaths();
     if (!paths.length) return;
@@ -211,11 +270,13 @@ export function useSvgDraw({
     const isMobileLayout = isMobile.value;
 
     const scale = isMobileLayout
-      ? 0.65 * (width.value / box1.width)
-      : 0.5 * (width.value / box1.width);
+      ? MOBILE_TEXT_WIDTH_RATIO * (width.value / box1.width)
+      : DESKTOP_TEXT_WIDTH_RATIO * (width.value / box1.width);
 
     const centerX = width.value / 2;
-    const lineGap = isMobileLayout ? box1.height * scale * 0.7 : 0;
+    const lineGap = isMobileLayout
+      ? box1.height * scale * MOBILE_LINE_GAP_RATIO
+      : 0;
 
     const offsetLine1: Offset = {
       x: centerX - (box1.x + box1.width / 2) * scale,
@@ -243,6 +304,36 @@ export function useSvgDraw({
       onFinish
     );
   }
+
+  // ==================================================
+  // アニメーション停止処理
+  // ==================================================
+
+  function stopDraw(): void {
+    // 次のフレームに予約されている描画処理を停止する
+    if (drawAnimId !== null) {
+      cancelAnimationFrame(drawAnimId);
+      drawAnimId = null;
+    }
+
+    // 次のPathへ進むための待機タイマーを解除する
+    if (drawTimerId !== null) {
+      clearTimeout(drawTimerId);
+      drawTimerId = null;
+    }
+  }
+
+  // ==================================================
+  // ライフサイクル処理
+  // ==================================================
+
+  onBeforeUnmount(() => {
+    // WHY:
+    // 描画途中で画面遷移などが発生した場合に、
+    // コンポーネント破棄後も描画処理が実行されることを防ぐ。
+    // 不要な処理の継続や、破棄されたCanvasへのアクセスを防止する。
+    stopDraw();
+  });
 
   return {
     drawNext,
