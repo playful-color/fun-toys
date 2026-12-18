@@ -1,3 +1,14 @@
+/**
+ * 【通常ブラシ・消しゴム描画】
+ * ストロークの座標・色・サイズに基づいて、
+ * 通常ブラシおよび消しゴムの描画を行う。
+ *
+ * NOTE:
+ * - 各描画座標に円を描くことでストロークを表現する。
+ * - 通常ブラシはsource-over、消しゴムはdestination-outで合成する。
+ * - save / restoreにより、Canvasの描画設定が他の処理に影響しないようにする。
+ */
+
 import type { BrushAction } from '@/types/painter';
 
 export function drawNormalBrush(

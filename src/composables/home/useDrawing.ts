@@ -1,15 +1,21 @@
 /**
- * 【Canvas描画エンジン Composable】
- * ブラシ・消しゴム・スパークエフェクトの描画および履歴リプレイを統合したペイントコア。
+ * 【ブラシ描画制御 Composable】
+ * ブラシ・消しゴムによるストローク描画と、
+ * スパークエフェクトの生成・再生を管理する。
  *
  * NOTE:
- * - 描画は「確定描画（キャッシュ）」＋「未確定のストローク（currentAction）」の2レイヤー構造。
- * - `requestAnimationFrame`（フレーム単位の間引き）による負荷制御。モバイルは `cursorPos` で最適化。
- * - `marker` ブラシのみ、毎フレームクリアされる非永続のスパークエフェクトを生成する。
- * - スパークのアニメーションは描画キャッシュに含めず、リセット・破棄時に停止する。
+ * - 確定済みの描画キャッシュに未確定のストロークを重ねて描画する。
+ * - requestAnimationFrameを利用して描画頻度を制御する。
+ * - モバイルでは補正済みのカーソル座標を描画に使用する。
+ * - マーカーブラシの描画時にスパークエフェクトを生成する。
+ * - スパークは描画履歴に含めず、寿命に応じて消滅させる。
+ * - リセット・コンポーネント破棄時にアニメーションを停止する。
  *
- * TODO: sparkループの確実な停止制御、差分描画による負荷軽減、入力層（イベント処理）と描画層の完全分離。
+ * TODO:
+ * - 未確定ストロークの差分描画による負荷軽減。
+ * - 入力処理と描画処理のさらなる責務分離。
  */
+
 import { ref, Ref } from 'vue';
 import type {
   BrushAction,
@@ -31,7 +37,6 @@ interface ColorStore {
 /** 描画エンジン（useDrawing）への入力：Canvas状態、ブラシ属性、および外部座標変換API */
 interface UseDrawingProps {
   paintCanvas: Ref<HTMLCanvasElement | null>;
-  lineCanvas?: Ref<HTMLCanvasElement | null>; // NOTE: 将来的なバケツ塗り境界・補助レイヤー用の拡張枠（現状未使用）
   isEraser: Ref<boolean>;
   brushType: Ref<BrushType>;
   brushSize: Ref<number>;
@@ -51,7 +56,7 @@ interface UseDrawingProps {
   renderConfirmed: () => void;
 }
 
-// WHY: 描画とは別レイヤーでパーティクル管理し、再描画時に毎回リセットされる非永続UIとして演出するため
+// WHY: パーティクルを描画履歴や確定画像に含めず、非永続の演出として管理するため
 const sparkEffect = useSparkEffect();
 
 export function useDrawing({
@@ -160,7 +165,7 @@ export function useDrawing({
     action.color = color;
   }
 
-  // --- 再描画（リプレイ方式） -------------------------
+  // --- 再描画（キャッシュ合成方式） -------------------
   function redrawPaint() {
     const canvas = paintCanvas.value;
     if (!canvas) return;
@@ -212,7 +217,10 @@ export function useDrawing({
 
       drawRafId = requestAnimationFrame(() => {
         drawRafId = null;
-        if (!isDrawing.value) { isDrawingFrame = false; return; }
+        if (!isDrawing.value) {
+          isDrawingFrame = false;
+          return;
+        }
         const pos: Point =
           isMobile.value && 'touches' in e
             ? { ...cursorPos.value }

@@ -162,7 +162,7 @@ export function useEraser({
   // 自動消去の対象位置を更新する
   // ==================================================
 
-  // 再体験時に前回の消去対象を引き継がないようにする
+  // 消去開始時やリサイズ時に自動消去の探索状態を初期化する
   function resetAutoErase(): void {
     autoEraseTarget = null;
     autoEraseCenter = null;
@@ -553,7 +553,7 @@ export function useEraser({
     const sway = Math.sin(brush.swayAngle) * brush.sway;
 
     // WHY:
-    // 左右にこすりながら少しずつ下へ進むことで、
+    // 左右の往復運動に小さな上下の揺れを加えることで、
     // 小さな子どもが自由にこすって消すような動きを表現する。
     const eraseX = autoEraseCenter.x + sway;
     const eraseY =
@@ -629,8 +629,8 @@ export function useEraser({
       const progress = getEraseProgress(isManualErasing);
 
       // NOTE:
-      // 手動消去時は既存の90%の終了条件を維持する。
-      // 自動消去時は3エリアの消し残しがなくなってから終了する。
+      // 手動消去中または操作終了直後は、消去率が90%以上で終了する。
+      // それ以外の自動消去では、3エリアの消し残しがなくなってから終了する。
       if (
         ((isManualErasing || isResumingAuto) && progress >= 0.9) ||
         autoErasePhase >= 3

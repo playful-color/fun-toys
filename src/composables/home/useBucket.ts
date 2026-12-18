@@ -1,7 +1,14 @@
 /**
- * 元の線画を等倍で領域分割し、領域の描画パスをキャッシュする。
- * 履歴の追加は usePainter 側だけで行う。再描画時には探索・保存しない。
+ * 【バケツ塗り制御 Composable】
+ * 線画の領域判定・描画パスの生成・塗りつぶし処理を管理する。
+ *
+ * NOTE:
+ * - ズーム・パンの影響を受けない基準座標で領域を分割する。
+ * - 領域ごとの描画パスをPath2Dとしてキャッシュし、再描画時に再利用する。
+ * - 描画履歴の登録はusePainter側で行い、本モジュールは領域判定と描画を担当する。
+ * - 線画の変更時に領域キャッシュを初期化する。
  */
+
 import type { Ref } from 'vue';
 import type { Character, Color, Point } from '@/types/painter';
 import { createBucketRegions } from '@/utils/bucketRegions';
@@ -36,9 +43,19 @@ export function useBucket({ paintCanvasRef, characters }: UseBucketParams) {
   function getRegions() {
     if (!sceneReady) return null;
     const canvas = paintCanvasRef.value;
-    if (!canvas || !canvas.width || !canvas.height || !characters.length ||
-        characters.some((ch) => !ch.img.complete || !ch.img.naturalWidth)) return null;
-    if (regions && regions.width === canvas.width && regions.height === canvas.height) {
+    if (
+      !canvas ||
+      !canvas.width ||
+      !canvas.height ||
+      !characters.length ||
+      characters.some((ch) => !ch.img.complete || !ch.img.naturalWidth)
+    )
+      return null;
+    if (
+      regions &&
+      regions.width === canvas.width &&
+      regions.height === canvas.height
+    ) {
       return regions;
     }
     paths.clear();
@@ -51,7 +68,9 @@ export function useBucket({ paintCanvasRef, characters }: UseBucketParams) {
     for (const ch of characters) {
       ctx.drawImage(ch.img, ch.x, ch.y, ch.width, ch.height);
     }
-    regions = createBucketRegions(ctx.getImageData(0, 0, line.width, line.height));
+    regions = createBucketRegions(
+      ctx.getImageData(0, 0, line.width, line.height)
+    );
     return regions;
   }
 
@@ -66,9 +85,14 @@ export function useBucket({ paintCanvasRef, characters }: UseBucketParams) {
     const cached = paths.get(id);
     if (cached) return cached;
 
-    // STEP 2 の検証済み領域と縁補完をそのまま使用。
+    // 領域分割と縁補完の結果から描画用のマスクを生成する。
     const mask = new ImageData(engine.width, engine.height);
-    const result = engine.fillRegion(mask, point, { r: 255, g: 255, b: 255, a: 1 });
+    const result = engine.fillRegion(mask, point, {
+      r: 255,
+      g: 255,
+      b: 255,
+      a: 1,
+    });
     if (!result) return null;
     const bounds = result.dirtyRect;
     const path = new Path2D();
@@ -78,7 +102,10 @@ export function useBucket({ paintCanvasRef, characters }: UseBucketParams) {
       let x = bounds.x;
       const end = bounds.x + bounds.width;
       while (x < end) {
-        if (!mask.data[(y * engine.width + x) * 4 + 3]) { x++; continue; }
+        if (!mask.data[(y * engine.width + x) * 4 + 3]) {
+          x++;
+          continue;
+        }
         const start = x++;
         while (x < end && mask.data[(y * engine.width + x) * 4 + 3]) x++;
         path.rect(start, y, x - start, 1);
@@ -90,8 +117,14 @@ export function useBucket({ paintCanvasRef, characters }: UseBucketParams) {
   }
 
   /** drawAction から呼ぶ描画専用 API。現在の transform をそのまま利用。 */
-  function drawBucket(x: number, y: number, color: Color, targetCtx?: CanvasRenderingContext2D): void {
-    if (!color || ![color.r, color.g, color.b, color.a].every(Number.isFinite)) return;
+  function drawBucket(
+    x: number,
+    y: number,
+    color: Color,
+    targetCtx?: CanvasRenderingContext2D
+  ): void {
+    if (!color || ![color.r, color.g, color.b, color.a].every(Number.isFinite))
+      return;
     const ctx = targetCtx ?? paintCanvasRef.value?.getContext('2d');
     if (!ctx) return;
     const region = getPath({ x, y });

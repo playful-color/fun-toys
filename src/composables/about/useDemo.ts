@@ -1,3 +1,20 @@
+/**
+ * 【デモ演出管理 Composable】
+ * 初回・通常デモボールの生成と移動、メッセージ表示、
+ * ボールの放射状散布など、遊び方を伝える導入演出を管理する。
+ *
+ * NOTE:
+ * - PCでは横方向、スマートフォンでは縦方向のデモ演出を行う。
+ * - 初回デモボールの移動に合わせてメッセージの表示・透過を制御する。
+ * - 最初にデモボールが削除されたときだけ8個のボールを散布する。
+ * - 表示中のボールがなくなってから一定時間経過すると通常デモを開始する。
+ * - 従来の移動量と演出タイミングを維持しながらフレーム補正を適用する。
+ *
+ * TODO:
+ * - ボールのID生成方法を統一し、IDの重複を防止する。
+ * - 画面サイズ変更時の端末判定とデモ演出の整合性を確保する。
+ */
+
 import { ref, type Ref } from 'vue';
 import type { Ball } from '@/types/ballPlay';
 import {
@@ -11,17 +28,7 @@ export function useDemo(messageVisible: Ref<boolean>, balls: Ref<Ball[]>) {
   // ==================================================
   // デモ関連の設定
   // ==================================================
-  // 修正内容：
-  // デモの速度、待機時間、散布数などを定数化。
-  //
-  // 改善効果：
-  // ・設定値の意味を明確化
-  // ・デモ演出の調整を容易にする
-  // ・同じ設定値の重複を解消
-  //
-  // 既存機能への影響：
-  // デモの速度、生成条件、演出タイミングに変更なし。
-  // ==================================================
+  // デモ演出の速度・待機時間・散布数などの調整値を一元管理する。
 
   // PC・スマホの判定基準
   const MOBILE_BREAKPOINT = 768;
@@ -101,19 +108,9 @@ export function useDemo(messageVisible: Ref<boolean>, balls: Ref<Ball[]>) {
   // ==================================================
   // デモボール削除時の処理
   // ==================================================
-  // 修正内容：
-  // デモボール削除時の状態更新と四方散布を一元管理。
-  //
-  // 改善効果：
-  // ・削除済みの初回デモボールの更新処理を防止
-  // ・通常デモボールの自動生成を正常化
-  // ・不要な requestAnimationFrame を削減
-  //
-  // 既存機能への影響：
-  // 最初にデモボールを消した際の8個のボール散布は維持。
-  // 初回デモボールを途中で消した場合は、
-  // メッセージを表示して初回演出を終了する。
-  // ==================================================
+  // 初回デモボールが途中で削除された場合も、メッセージを表示して初回演出を終了する。
+  // ボールの散布は、最初にデモボールが削除されたときだけ行う。
+
   const handleDemoBallRemoved = (ball: Ball) => {
     if (!ball.isDemo) return;
 
@@ -136,18 +133,10 @@ export function useDemo(messageVisible: Ref<boolean>, balls: Ref<Ball[]>) {
   // ==================================================
   // 初回デモボール更新
   // ==================================================
-  // 修正内容：
-  // 2回に分かれていた座標更新を useDemo 内で計算し、
-  // 最終的な移動先の座標を反映する方式に変更。
-  //
-  // 改善効果：
-  // ・移動処理の重複を解消
-  // ・初回デモボールの移動管理を一元化
-  // ・速度変更時の処理順序を維持
-  //
-  // 既存機能への影響：
-  // 従来の移動量、減速、メッセージの表示判定を維持。
-  // ==================================================
+  // WHY: 従来の移動量と演出タイミングを維持するため、
+  // 速度変更前の移動量を考慮してメッセージとの重なりを判定し、
+  // 速度変更後の移動量を加えた最終座標を反映する。
+
   const updateFirstDemoBall = (frameScale: number) => {
     if (!firstDemoBall) return;
 
@@ -192,7 +181,7 @@ export function useDemo(messageVisible: Ref<boolean>, balls: Ref<Ball[]>) {
         messageVisible.value = true;
       }
 
-      // メッセージ通過後に透過
+      // ボールの右端がメッセージの右端を越えたら透過
       if (x + BALL_SIZE > right) {
         messageEl.classList.add('transparent');
       }
@@ -253,13 +242,13 @@ export function useDemo(messageVisible: Ref<boolean>, balls: Ref<Ball[]>) {
   // ==================================================
   const spawnDemoScatter = (x: number, y: number) => {
     for (let i = 0; i < DEMO_SCATTER_COUNT; i++) {
-      // 散布するボールを等間隔の方向に配置
+      // 散布するボールの移動方向を等角度間隔で設定
       const angle = ((Math.PI * 2) / DEMO_SCATTER_COUNT) * i;
 
       // 通常のカラーボールと共通の速度設定
       const speed = Math.random() * BALL_SPEED_RANGE + BALL_MIN_SPEED;
       const newBall: Ball = {
-        id: Date.now() + Math.floor(Math.random() * 1000), // number にする
+        id: Date.now() + Math.floor(Math.random() * 1000),
         type: 'target',
         x,
         y,
@@ -306,19 +295,8 @@ export function useDemo(messageVisible: Ref<boolean>, balls: Ref<Ball[]>) {
   // ==================================================
   // デモボールの位置更新
   // ==================================================
-  // 修正内容：
-  // デモボールの移動処理を useDemo に集約し、
-  // 計算済みの移動先座標を反映する方式に変更。
-  //
-  // 改善効果：
-  // ・移動処理の重複を解消
-  // ・不要な座標更新を削減
-  // ・デモボールの移動管理を一元化
-  //
-  // 既存機能への影響：
-  // 従来の移動量を維持することで、
-  // デモボールの速度や演出タイミングを維持する。
-  // ==================================================
+  // 計算済みの移動先を反映し、終了判定に使用する時刻の記録を共通化する。
+
   const updateBallPosition = (
     b: Ball,
     isMobile: boolean,
@@ -329,7 +307,7 @@ export function useDemo(messageVisible: Ref<boolean>, balls: Ref<Ball[]>) {
     b.x = nextX;
     b.y = nextY;
 
-    // 画面外への移動判定
+    // PCでは画面右端、スマホでは画面上端への到達時刻を記録
     if (!isMobile) {
       if (b.x >= window.innerWidth && !b.exitTime) b.exitTime = Date.now();
     } else {
@@ -340,17 +318,8 @@ export function useDemo(messageVisible: Ref<boolean>, balls: Ref<Ball[]>) {
   // ==================================================
   // 通常デモボール更新
   // ==================================================
-  // 修正内容：
-  // デモボールの移動量に frameScale を適用。
-  //
-  // 改善効果：
-  // ・端末によるデモボールの移動速度の差を軽減
-  // ・デモ演出の所要時間を安定化
-  //
-  // 既存機能への影響：
-  // 60fpsでの従来の移動速度を維持。
-  // デモの生成条件や終了条件は変更なし。
-  // ==================================================
+  // フレーム間の経過時間に応じて移動量を補正し、デモ演出速度の差を抑える。
+
   const updateNormalDemoBalls = (frameScale: number) => {
     const isMobile = window.innerWidth <= MOBILE_BREAKPOINT;
 
@@ -365,7 +334,7 @@ export function useDemo(messageVisible: Ref<boolean>, balls: Ref<Ball[]>) {
         b.y + b.vy * NORMAL_DEMO_MOVE_FACTOR * frameScale
       );
 
-      // 画面外への移動後、一定時間が経過したら終了
+      // 終了判定用の時刻を記録してから一定時間が経過したら終了
       if (b.exitTime) {
         if (Date.now() - b.exitTime > DEMO_EXIT_TIMEOUT) {
           b.hit = true;

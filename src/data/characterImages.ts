@@ -1,3 +1,15 @@
+/**
+ * 【キャラクター画像データ】
+ * ぬり絵で使用する線画画像を端末別に管理する。
+ *
+ * NOTE:
+ * - PC用とモバイル用の画像をそれぞれ配列として定義する。
+ * - 画像の選択・読み込み・切り替えはuseCharacterImage側で行う。
+ *
+ * TODO:
+ * - 現在の年月に応じた線画画像セットの自動切り替え。
+ */
+
 import pcA from '@/assets/images/home/12/2026_12a_pc.png';
 import pcB from '@/assets/images/home/12/2026_12b_pc.png';
 import pcC from '@/assets/images/home/12/2026_12c_pc.png';

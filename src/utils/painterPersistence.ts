@@ -1,4 +1,16 @@
-/** 描画履歴と確定画像を同じトランザクションで保存する。 */
+/**
+ * 【描画データ永続化ユーティリティ】
+ * IndexedDBを使用して描画履歴・確定画像・描画シーンの
+ * 保存および復元を行う。
+ *
+ * NOTE:
+ * - 描画履歴と確定画像を同じトランザクションで保存し、整合性を維持する。
+ * - 連続した保存要求は最新の状態に集約し、保存順序の逆転を防ぐ。
+ * - 確定画像に変更がない場合は書き込みを省略する。
+ * - 旧localStorage形式からのデータ移行に対応する。
+ * - 保存に失敗した場合も、画面上の描画履歴と確定画像は保持する。
+ */
+
 import type { PaintAction, PaintingScene } from '@/types/painter';
 
 export interface SavedPainter {
@@ -17,12 +29,18 @@ function openDb(): Promise<IDBDatabase> {
       req.onupgradeneeded = () => req.result.createObjectStore('painting');
       req.onsuccess = () => {
         const db = req.result;
-        db.onversionchange = () => { db.close(); dbPromise = null; };
+        db.onversionchange = () => {
+          db.close();
+          dbPromise = null;
+        };
         resolve(db);
       };
       req.onerror = () => reject(req.error);
       req.onblocked = () => reject(new Error('Painter database blocked'));
-    }).catch(error => { dbPromise = null; throw error; });
+    }).catch((error) => {
+      dbPromise = null;
+      throw error;
+    });
   }
   return dbPromise;
 }
@@ -38,8 +56,16 @@ async function writeState(state: SavedPainter): Promise<void> {
     const tx = db.transaction('painting', 'readwrite');
     const store = tx.objectStore('painting');
     tx.oncomplete = () => resolve();
-    tx.onabort = tx.onerror = () => reject(tx.error ?? new Error('Painter save failed'));
-    store.put({ actions: state.actions, actionIndex: state.actionIndex, scene: state.scene ?? null }, 'history');
+    tx.onabort = tx.onerror = () =>
+      reject(tx.error ?? new Error('Painter save failed'));
+    store.put(
+      {
+        actions: state.actions,
+        actionIndex: state.actionIndex,
+        scene: state.scene ?? null,
+      },
+      'history'
+    );
     if (lastSavedBase !== state.base) {
       if (state.base) store.put(state.base, 'base');
       else store.delete('base');
@@ -47,7 +73,11 @@ async function writeState(state: SavedPainter): Promise<void> {
   });
   lastSavedBase = state.base;
   // 旧形式は移行が完了した後だけ削除する。
-  try { localStorage.removeItem(LEGACY_KEY); } catch { /* storage unavailable */ }
+  try {
+    localStorage.removeItem(LEGACY_KEY);
+  } catch {
+    /* storage unavailable */
+  }
 }
 
 export function queuePainterSave(state: SavedPainter): void {
@@ -62,8 +92,9 @@ function drain(): void {
     while (pending) {
       const next = pending;
       pending = null;
-      try { await writeState(next); }
-      catch (error) {
+      try {
+        await writeState(next);
+      } catch (error) {
         lastSavedBase = undefined;
         console.error('描画履歴の保存に失敗しました', error);
         // 画面上の確定画像・履歴は保持。次の操作で再度保存を試みる。
@@ -84,17 +115,36 @@ export async function loadPainter(): Promise<SavedPainter | null> {
       const store = tx.objectStore('painting');
       const history = store.get('history');
       const base = store.get('base');
-      tx.oncomplete = () => resolve(history.result ? {
-        ...history.result, base: base.result ?? null,
-      } : null);
-      tx.onabort = tx.onerror = () => reject(tx.error ?? new Error('Painter load failed'));
+      tx.oncomplete = () =>
+        resolve(
+          history.result
+            ? {
+                ...history.result,
+                base: base.result ?? null,
+              }
+            : null
+        );
+      tx.onabort = tx.onerror = () =>
+        reject(tx.error ?? new Error('Painter load failed'));
     });
-    if (result) { lastSavedBase = result.base; return result; }
-  } catch (error) { console.error('描画履歴の読み込みに失敗しました', error); }
+    if (result) {
+      lastSavedBase = result.base;
+      return result;
+    }
+  } catch (error) {
+    console.error('描画履歴の読み込みに失敗しました', error);
+  }
   try {
     const raw = localStorage.getItem(LEGACY_KEY);
     if (!raw) return null;
     const data = JSON.parse(raw);
-    return { actions: data.actions ?? [], actionIndex: data.actionIndex ?? (data.actions?.length ?? 0) - 1, base: null };
-  } catch (error) { console.error('旧描画履歴の読み込みに失敗しました', error); return null; }
+    return {
+      actions: data.actions ?? [],
+      actionIndex: data.actionIndex ?? (data.actions?.length ?? 0) - 1,
+      base: null,
+    };
+  } catch (error) {
+    console.error('旧描画履歴の読み込みに失敗しました', error);
+    return null;
+  }
 }

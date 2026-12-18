@@ -1,14 +1,20 @@
 /**
  * 【キャラクター画像管理 Composable】
- * PC/SP別の画像セットのランダム選択、localStorageによる永続化、端末適合を管理。
+ * 端末に応じたキャラクター画像の選択・読み込み・切り替えと、
+ * 選択した画像の永続化を管理する。
  *
  * NOTE:
- * - キャラは単一（`characters[0]`）前提の設計（マルチキャラ未対応）。
- * - `img.onload`（ロード完了）をトリガーにCanvas側の再描画と同期する。
- * - `localStorage` 依存のため、そのままではSSR（Nuxt等）環境で動作しないので注意。
+ * - PC・モバイルで異なる画像セットを使用する。
+ * - 選択した画像はlocalStorageに保存し、次回起動時に復元する。
+ * - ランダム切り替え時は直前と同じ画像を避ける。
+ * - 画像の読み込み完了後に描画のリセットや再描画を行うための処理を呼び出す。
+ * - キャラクターは単一画像を前提とする。
  *
- * TODO: ランダム切替のPromise化（ロード完了の外部制御）、画像プリロードの導入、Map化による高速化。
+ * TODO:
+ * - 画像読み込み処理のPromise化。
+ * - 画像のプリロードによる切り替え時の待ち時間の軽減。
  */
+
 import { ref, Ref } from 'vue';
 import type { Character } from '@/types/painter';
 import { pcImages, spImages } from '@/data/characterImages';

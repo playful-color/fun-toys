@@ -1,3 +1,17 @@
+/**
+ * 【サウンド管理 Composable】
+ * ボール操作に伴う効果音の再生と、サウンドのON/OFF状態を管理する。
+ *
+ * NOTE:
+ * - ボール生成時のドレミ音と、削除・衝突時のポン音を分離して管理する。
+ * - ドレミ音はランダムに選択し、同じ音階の連続再生を防ぐ。
+ * - 再生位置を初期化することで、連続操作時も音の先頭から再生する。
+ * - サウンドOFFへの切り替え時は、すべての音声を停止する。
+ *
+ * TODO:
+ * - スマートフォンでの効果音の再生遅延を改善する。
+ */
+
 import { ref } from 'vue';
 import doSoundSrc from '@/assets/sounds/do.mp3';
 import reSoundSrc from '@/assets/sounds/re.mp3';
@@ -54,7 +68,7 @@ export function useSound() {
   };
 
   // ===============================
-  // ポン再生（削除時）
+  // ポン再生（ボール削除・衝突時）
   // ===============================
   const playPon = (): void => {
     if (!soundEnabled.value) return;

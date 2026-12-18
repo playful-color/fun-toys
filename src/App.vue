@@ -40,7 +40,7 @@ const router = useRouter();
 // コンポーネントの破棄状態
 let isUnmounted = false;
 
-// ローディングをトップページでだけ表示する処理
+// ローディング未体験の場合のみ、トップページのマウント時に表示する。
 onMounted(async () => {
   // WHY:
   // 初期ルーティング完了前はroute.pathが
@@ -87,15 +87,6 @@ function loadingPlayback(): void {
     isLoading.value = true;
   });
 }
-onBeforeUnmount(() => {
-  // WHY:
-  // コンポーネント破棄後にローディングの
-  // 再生処理が実行されることを防ぐ。
-  if (playbackAnimId !== null) {
-    cancelAnimationFrame(playbackAnimId);
-    playbackAnimId = null;
-  }
-});
 </script>
 
 <style lang="scss" scoped>

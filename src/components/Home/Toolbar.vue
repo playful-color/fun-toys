@@ -158,6 +158,19 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * 【ぬり絵ツールバーコンポーネント】
+ * 描画ツールの選択・ブラシサイズの調整・カラーピッカーの
+ * 表示制御および各種操作ボタンを管理する。
+ *
+ * NOTE:
+ * - ブラシ・消しゴム・バケツ塗りの操作モードを切り替える。
+ * - 描画ツールの設定値はpropsとemitを通じて親コンポーネントと同期する。
+ * - PC・モバイルに応じてサイズ調整UIとカラーピッカーの表示位置を切り替える。
+ * - 描画開始時や消しゴム選択時はカラーピッカーを閉じる。
+ * - Undo/Redo・画像出力・線画切り替えは親コンポーネントを通じて実行する。
+ */
+
 import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue';
 import type { BrushType } from '@/types/painter';
 import ColorPicker from '/src/components/Home/ColorPicker.vue';

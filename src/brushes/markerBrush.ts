@@ -1,3 +1,15 @@
+/**
+ * 【マーカーブラシ描画】
+ * ストロークの座標・色・サイズに基づいて、
+ * 半透明のマーカーブラシを描画する。
+ *
+ * NOTE:
+ * - 描画座標を連続したパスで結び、滑らかなストロークを表現する。
+ * - 半透明の色とsource-overの合成により、重ね塗りを表現する。
+ * - 線の端と接合部分を丸くすることで、自然な描画表現にする。
+ * - save / restoreにより、Canvasの描画設定が他の処理に影響しないようにする。
+ */
+
 import type { BrushAction } from '@/types/painter';
 
 export function drawMarkerBrush(

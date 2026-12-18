@@ -1,14 +1,19 @@
 /**
  * 【キャラクター描画管理 Composable】
- * ズーム・パンを反映したキャラクター画像のCanvas描画と、中央配置などのレイアウト制御を管理。
+ * キャラクター画像の中央配置と、
+ * ズーム・パンを反映した線画の描画を管理する。
  *
  * NOTE:
- * - `watch` により scale / pan の変化を検知して自動で全再描画（clearRect → 描画）が走る。
- * - `img.complete` 依存のため、画像ロードタイミングによる描画欠落リスクあり。
- * - 座標の変形は `setTransform` で直接上書きするため、累積変形の影響を受けない設計。
+ * - Canvasの基準サイズに合わせてキャラクターを中央配置する。
+ * - ズーム倍率・パンの変更を監視し、線画を再描画する。
+ * - Canvasの変換行列をsetTransformで設定し、変形の累積を防ぐ。
+ * - 読み込み済みの有効な画像のみを描画する。
  *
- * TODO: ロード完了の保証（onload/preload）、座標更新と描画責務の分離、キャッシュ化による負荷軽減。
+ * TODO:
+ * - 線画の描画処理とレイアウト処理の責務整理。
+ * - 再描画時の処理負荷の検証。
  */
+
 import { Ref, watch } from 'vue';
 import type { Character } from '@/types/painter';
 
@@ -63,7 +68,14 @@ export function useCharacterRenderer({
     // clearRect は等倍で実行し、パン後も古い線画を残さない。
     lineCtx.setTransform(1, 0, 0, 1, 0, 0);
     lineCtx.clearRect(0, 0, lineCanvas.value.width, lineCanvas.value.height);
-    lineCtx.setTransform(scale.value, 0, 0, scale.value, panX.value, panY.value);
+    lineCtx.setTransform(
+      scale.value,
+      0,
+      0,
+      scale.value,
+      panX.value,
+      panY.value
+    );
 
     characters.forEach((ch: Character) => {
       if (ch.img.complete && ch.img.naturalWidth > 0) {

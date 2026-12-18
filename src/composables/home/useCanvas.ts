@@ -1,8 +1,21 @@
-/** 基準Canvasを固定し、表示サイズだけを親要素に合わせる。 */
+/**
+ * 【Canvas表示・レイアウト管理 Composable】
+ * Canvasの基準サイズ、表示レイアウト、パンの範囲制限、
+ * 線画の再描画を管理する。
+ *
+ * NOTE:
+ * - 内部Canvasのサイズは線画の初期化時に設定する。
+ * - リサイズ時はCSS表示サイズのみを変更し、縦横比と内部ピクセルを維持する。
+ * - パンの移動範囲は内部Canvasの座標系を基準に制限する。
+ * - 線画の再描画にはズーム倍率とパンを反映する。
+ */
+
 import { ref, type Ref } from 'vue';
 import type { Character, PaintingScene } from '@/types/painter';
 
-interface Props { characters: Character[]; }
+interface Props {
+  characters: Character[];
+}
 
 export interface CanvasDisplayLayout {
   fit: number;
@@ -28,7 +41,9 @@ export function useCanvas(
   }
 
   // 新しい線画の初期化時のみ、内部Canvasのサイズを設定する。
-  function setDocumentSize(scene: Pick<PaintingScene, 'width' | 'height'>): void {
+  function setDocumentSize(
+    scene: Pick<PaintingScene, 'width' | 'height'>
+  ): void {
     for (const canvas of [lineCanvas.value, paintCanvas.value]) {
       if (!canvas) continue;
       if (canvas.width !== scene.width) canvas.width = scene.width;
@@ -41,7 +56,10 @@ export function useCanvas(
     const view = measureWrapper();
     const canvas = paintCanvas.value;
     if (!view || !canvas?.width || !canvas.height) return;
-    const fit = Math.min(view.width / canvas.width, view.height / canvas.height);
+    const fit = Math.min(
+      view.width / canvas.width,
+      view.height / canvas.height
+    );
     const width = canvas.width * fit;
     const height = canvas.height * fit;
     const left = (view.width - width) / 2;
@@ -66,7 +84,7 @@ export function useCanvas(
     panY.value = Math.min(0, Math.max(panY.value, minY));
   }
 
-  // 既存の線画再描画APIを維持。
+  // ズーム・パンを反映して線画を再描画する。
   function redrawLineCanvas(): void {
     const canvas = lineCanvas.value;
     const ctx = canvas?.getContext('2d');
@@ -75,9 +93,17 @@ export function useCanvas(
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.setTransform(scale.value, 0, 0, scale.value, panX.value, panY.value);
     for (const ch of props.characters) {
-      if (ch.img.complete && ch.img.naturalWidth > 0) ctx.drawImage(ch.img, ch.x, ch.y, ch.width, ch.height);
+      if (ch.img.complete && ch.img.naturalWidth > 0)
+        ctx.drawImage(ch.img, ch.x, ch.y, ch.width, ch.height);
     }
   }
 
-  return { measureWrapper, setDocumentSize, fitToWrapper, displayLayout, clampPan, redrawLineCanvas };
+  return {
+    measureWrapper,
+    setDocumentSize,
+    fitToWrapper,
+    displayLayout,
+    clampPan,
+    redrawLineCanvas,
+  };
 }

@@ -1,4 +1,16 @@
-/** 確定画像と直近履歴を合成し、確定済みの表示をキャッシュする。 */
+/**
+ * 【描画キャッシュ・履歴合成 Composable】
+ * 確定画像と直近の描画履歴を合成し、
+ * 描画結果のキャッシュと履歴の圧縮処理を管理する。
+ *
+ * NOTE:
+ * - 確定画像と直近の操作履歴を合成して描画キャッシュを生成する。
+ * - 描画履歴・Canvasサイズ・ズーム倍率・パンを基準にキャッシュの再利用を判定する。
+ * - 操作の追加時は条件に応じて差分描画を行い、再描画の負荷を軽減する。
+ * - 古い描画履歴は確定画像に統合し、履歴の肥大化を防ぐ。
+ * - 確定画像には線画やスパークエフェクトを含めない。
+ */
+
 import type { Ref } from 'vue';
 import type { PainterStore, PaintAction, Color } from '@/types/painter';
 import { drawAction } from '@/utils/drawAction';
@@ -9,18 +21,43 @@ interface UseRenderingParams {
   panX: Ref<number>;
   panY: Ref<number>;
   painterStore: PainterStore & { getBaseSnapshot(): ImageData | null };
-  bucketFill?: (x: number, y: number, color: Color, ctx: CanvasRenderingContext2D) => void;
+  bucketFill?: (
+    x: number,
+    y: number,
+    color: Color,
+    ctx: CanvasRenderingContext2D
+  ) => void;
 }
-export function useRendering({ paintCanvas, scale, panX, panY, painterStore, bucketFill }: UseRenderingParams) {
+export function useRendering({
+  paintCanvas,
+  scale,
+  panX,
+  panY,
+  painterStore,
+  bucketFill,
+}: UseRenderingParams) {
   const cache = document.createElement('canvas');
   const baseCanvas = document.createElement('canvas');
   let loadedBase: ImageData | null = null;
-  let key: { actions: PaintAction[]; index: number; base: ImageData | null;
-    w: number; h: number; s: number; x: number; y: number } | null = null;
+  let key: {
+    actions: PaintAction[];
+    index: number;
+    base: ImageData | null;
+    w: number;
+    h: number;
+    s: number;
+    x: number;
+    y: number;
+  } | null = null;
   let sceneReady = false;
 
-  function invalidate(): void { key = null; }
-  function setSceneReady(ready: boolean): void { sceneReady = ready; invalidate(); }
+  function invalidate(): void {
+    key = null;
+  }
+  function setSceneReady(ready: boolean): void {
+    sceneReady = ready;
+    invalidate();
+  }
   function syncBase(base: ImageData | null): void {
     if (base === loadedBase) return;
     baseCanvas.width = base?.width ?? 1;
@@ -32,7 +69,10 @@ export function useRendering({ paintCanvas, scale, panX, panY, painterStore, buc
     }
     loadedBase = base;
   }
-  function compact(base: ImageData | null, oldActions: PaintAction[]): ImageData | null {
+  function compact(
+    base: ImageData | null,
+    oldActions: PaintAction[]
+  ): ImageData | null {
     const view = paintCanvas.value;
     if (!sceneReady || !view?.width || !view.height) return null;
     const target = document.createElement('canvas');
@@ -50,28 +90,58 @@ export function useRendering({ paintCanvas, scale, panX, panY, painterStore, buc
     const view = paintCanvas.value;
     if (!sceneReady || !view?.width || !view.height) return false;
     const base = painterStore.getBaseSnapshot();
-    const next = { actions: painterStore.actions, index: painterStore.actionIndex, base,
-      w: view.width, h: view.height, s: scale.value, x: panX.value, y: panY.value };
-    if (key && key.actions === next.actions && key.index === next.index && key.base === base &&
-        key.w === next.w && key.h === next.h && key.s === next.s && key.x === next.x && key.y === next.y) return true;
+    const next = {
+      actions: painterStore.actions,
+      index: painterStore.actionIndex,
+      base,
+      w: view.width,
+      h: view.height,
+      s: scale.value,
+      x: panX.value,
+      y: panY.value,
+    };
+    if (
+      key &&
+      key.actions === next.actions &&
+      key.index === next.index &&
+      key.base === base &&
+      key.w === next.w &&
+      key.h === next.h &&
+      key.s === next.s &&
+      key.x === next.x &&
+      key.y === next.y
+    )
+      return true;
     const old = key;
     if (cache.width !== next.w) cache.width = next.w;
     if (cache.height !== next.h) cache.height = next.h;
     const ctx = cache.getContext('2d');
     if (!ctx) return false;
     // 直前の状態に操作を追加できる場合だけ差分描画。それ以外は再構築。
-    const append = old && old.base === base && old.w === next.w && old.h === next.h &&
-      old.s === next.s && old.x === next.x && old.y === next.y && old.index < next.index &&
-      old.actions.slice(0, old.index + 1).every((a, i) => next.actions[i] === a);
+    const append =
+      old &&
+      old.base === base &&
+      old.w === next.w &&
+      old.h === next.h &&
+      old.s === next.s &&
+      old.x === next.x &&
+      old.y === next.y &&
+      old.index < next.index &&
+      old.actions
+        .slice(0, old.index + 1)
+        .every((a, i) => next.actions[i] === a);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'source-over';
     if (!append) ctx.clearRect(0, 0, next.w, next.h);
     ctx.setTransform(next.s, 0, 0, next.s, next.x, next.y);
-    if (!append && base) { syncBase(base); ctx.drawImage(baseCanvas, 0, 0); }
-    else if (!base) syncBase(null);
+    if (!append && base) {
+      syncBase(base);
+      ctx.drawImage(baseCanvas, 0, 0);
+    } else if (!base) syncBase(null);
     const start = append && old ? old.index + 1 : 0;
-    for (let i = start; i <= next.index; i++) drawAction(ctx, next.actions[i], bucketFill);
+    for (let i = start; i <= next.index; i++)
+      drawAction(ctx, next.actions[i], bucketFill);
     key = next;
     return true;
   }

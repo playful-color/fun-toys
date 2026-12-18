@@ -1,6 +1,19 @@
+/**
+ * 【バケツ塗り領域解析ユーティリティ】
+ * 線画のピクセルデータから連結領域を抽出し、
+ * 塗りつぶし対象の判定とピクセルの更新を行う。
+ *
+ * NOTE:
+ * - 線画のアルファ値を基準に境界を判定する。
+ * - 4方向探索によって連結領域を分割し、領域IDを割り当てる。
+ * - 半透明の境界を補完し、線画と塗りの間に隙間が生じるのを抑える。
+ * - 塗りレイヤーの色は境界判定に使用しない。
+ * - 描画履歴やUIの状態管理から独立した処理とする。
+ */
+
 import type { Color, Point } from '@/types/painter';
 
-/** ズーム・パンを適用していない固定座標の RGBA データ。 */
+// ズーム・パンを適用していない固定座標の RGBA データ。
 interface PixelBuffer {
   readonly width: number;
   readonly height: number;
@@ -24,12 +37,21 @@ interface Bounds {
 export function createBucketRegions(line: PixelBuffer, alphaThreshold = 64) {
   const { width, height, data } = line;
   const count = width * height;
-  if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) ||
-      width <= 0 || height <= 0 || !Number.isSafeInteger(count) ||
-      data.length !== count * 4) {
+  if (
+    !Number.isSafeInteger(width) ||
+    !Number.isSafeInteger(height) ||
+    width <= 0 ||
+    height <= 0 ||
+    !Number.isSafeInteger(count) ||
+    data.length !== count * 4
+  ) {
     throw new RangeError('Invalid line buffer');
   }
-  if (!Number.isInteger(alphaThreshold) || alphaThreshold < 1 || alphaThreshold > 255) {
+  if (
+    !Number.isInteger(alphaThreshold) ||
+    alphaThreshold < 1 ||
+    alphaThreshold > 255
+  ) {
     throw new RangeError('Invalid alpha threshold');
   }
 
@@ -108,11 +130,20 @@ export function createBucketRegions(line: PixelBuffer, alphaThreshold = 64) {
   }
 
   /** 同じ基準座標・同じサイズの塗りバッファに直接上書き。履歴操作はしない。 */
-  function fillRegion(paint: PixelBuffer, point: Point, color: Color): BucketFillResult | null {
-    if (paint.width !== width || paint.height !== height || paint.data.length !== count * 4) {
+  function fillRegion(
+    paint: PixelBuffer,
+    point: Point,
+    color: Color
+  ): BucketFillResult | null {
+    if (
+      paint.width !== width ||
+      paint.height !== height ||
+      paint.data.length !== count * 4
+    ) {
       throw new RangeError('Line and paint buffers must have the same size');
     }
-    if (![color.r, color.g, color.b, color.a].every(Number.isFinite)) return null;
+    if (![color.r, color.g, color.b, color.a].every(Number.isFinite))
+      return null;
     const id = getRegionAt(point);
     if (id === null) return null;
     const { minX, minY, maxX, maxY } = bounds[id];
@@ -129,7 +160,13 @@ export function createBucketRegions(line: PixelBuffer, alphaThreshold = 64) {
         const i = y * width + x;
         if (labels[i] !== id && fringe[i] !== id) continue;
         const k = i * 4;
-        if (dst[k] === r && dst[k + 1] === g && dst[k + 2] === b && dst[k + 3] === a) continue;
+        if (
+          dst[k] === r &&
+          dst[k + 1] === g &&
+          dst[k + 2] === b &&
+          dst[k + 3] === a
+        )
+          continue;
         dst[k] = r;
         dst[k + 1] = g;
         dst[k + 2] = b;
@@ -140,7 +177,12 @@ export function createBucketRegions(line: PixelBuffer, alphaThreshold = 64) {
     return {
       regionId: id,
       changedPixels,
-      dirtyRect: { x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1 },
+      dirtyRect: {
+        x: minX,
+        y: minY,
+        width: maxX - minX + 1,
+        height: maxY - minY + 1,
+      },
     };
   }
 

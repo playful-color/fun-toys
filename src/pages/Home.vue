@@ -33,6 +33,18 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * 【ぬり絵ページコンポーネント】
+ * ToolbarとCanvasManagerを統合し、
+ * ぬり絵ページ全体のUI状態とコンポーネント間の連携を管理する。
+ *
+ * NOTE:
+ * - ブラシの種類・サイズ・操作モードなどのUI状態を管理する。
+ * - 選択色とカラー履歴はuseColorStoreで管理する。
+ * - Undo/Redo・画像出力・線画切り替えはCanvasManagerに委譲する。
+ * - ToolbarとCanvasManager間で操作状態を同期する。
+ */
+
 import { ref } from 'vue';
 import type { Character, BrushType } from '@/types/painter';
 import CanvasManager from '@/components/Home/CanvasManager.vue';
@@ -60,7 +72,8 @@ const brushType = ref<BrushType>('normal');
 // ==================================================
 const characters = ref<Character[]>([]);
 
-// APIデータ → Character変換
+// 初期キャラクター用の仮データをCharacter型に変換する。
+// 実際の線画はCanvasManagerで読み込み、置き換える。
 const apiData = [
   { id: 1, name: 'Alice', imageUrl: 'https://placekitten.com/200/200' },
   { id: 2, name: 'Bob', imageUrl: 'https://placekitten.com/300/300' },

@@ -1,13 +1,19 @@
 /**
  * 【タッチジェスチャー制御 Composable】
- * 1本指での描画と、2本指でのピンチズーム（拡大縮小・移動）の挙動を競合させずにマルチタッチ制御する。
+ * モバイルでのブラシ描画・バケツ塗りと、
+ * ピンチによる拡大縮小・移動を管理する。
  *
  * NOTE:
- * - ピンチ操作中は描画処理を完全に抑止し、ストロークをキャンセル（pendingDrawの解除）する。
- * - タッチ終了時（touchend / touchcancel）に必ず内部状態をリセットし、次の操作への干渉を防ぐ。
- * - ブラウザ固有のジェスチャー動作（ピンチイン/アウトによる画面ズーム等）を `preventDefault` で厳格に制御。
+ * - 1本指の描画操作と2本指のピンチ操作を区別する。
+ * - 描画開始前に2本目の指が触れた場合はピンチ操作を優先する。
+ * - バケツ塗りは指を離した時点で確定し、移動やピンチ操作による誤操作を防ぐ。
+ * - ピンチ時は2本の指の中心を基準にズーム・パンを補正する。
+ * - タッチ終了時やキャンセル時にジェスチャー状態を適切に解除する。
+ * - ブラウザ標準のジェスチャー動作を抑止する。
  *
- * TODO: 状態を単一state（状態遷移図モデル）にまとめることで分岐を削減、またはジェスチャー層の完全分離。
+ * TODO:
+ * - 状態遷移の整理による条件分岐の簡素化。
+ * - ジェスチャー判定と操作処理のさらなる責務分離。
  */
 
 import { ref, Ref } from 'vue';
@@ -74,10 +80,17 @@ export function useTouchGestures({
   const getPinchCenter = (touches: TouchList): PinchCenter => {
     const canvas = paintCanvas.value;
     const rect = canvas?.getBoundingClientRect();
-    if (touches.length < 2 || !canvas || !rect?.width || !rect.height) return { x: 0, y: 0 };
+    if (touches.length < 2 || !canvas || !rect?.width || !rect.height)
+      return { x: 0, y: 0 };
     return {
-      x: ((touches[0].clientX + touches[1].clientX) / 2 - rect.left) * canvas.width / rect.width,
-      y: ((touches[0].clientY + touches[1].clientY) / 2 - rect.top) * canvas.height / rect.height,
+      x:
+        (((touches[0].clientX + touches[1].clientX) / 2 - rect.left) *
+          canvas.width) /
+        rect.width,
+      y:
+        (((touches[0].clientY + touches[1].clientY) / 2 - rect.top) *
+          canvas.height) /
+        rect.height,
     };
   };
 
@@ -96,7 +109,7 @@ export function useTouchGestures({
       }
       bucketTap = null;
       if (e.touches.length !== 2) return;
-      // 2本指の場合は既存のピンチ開始処理へ進む。
+      // 2本指の場合は共通のピンチ開始処理へ進む。
     }
 
     if (e.touches.length === 1) {
@@ -137,8 +150,14 @@ export function useTouchGestures({
     if (isBucket?.value) {
       e.preventDefault();
       const t = e.touches[0];
-      if (bucketTap && (touchCount !== 1 || !t || t.identifier !== bucketTap.identifier ||
-          Math.hypot(t.clientX - bucketTap.x, t.clientY - bucketTap.y) > TAP_SLOP)) {
+      if (
+        bucketTap &&
+        (touchCount !== 1 ||
+          !t ||
+          t.identifier !== bucketTap.identifier ||
+          Math.hypot(t.clientX - bucketTap.x, t.clientY - bucketTap.y) >
+            TAP_SLOP)
+      ) {
         bucketTap = null;
       }
       return;
@@ -218,9 +237,17 @@ export function useTouchGestures({
       e.preventDefault();
       const tap = bucketTap;
       bucketTap = null;
-      if (e.type === 'touchend' && e.touches.length === 0 && tap && !isPinching.value) {
-        const t = Array.from(e.changedTouches).find((touch) => touch.identifier === tap.identifier);
-        if (t && Math.hypot(t.clientX - tap.x, t.clientY - tap.y) <= TAP_SLOP) onBucketTap?.(t);
+      if (
+        e.type === 'touchend' &&
+        e.touches.length === 0 &&
+        tap &&
+        !isPinching.value
+      ) {
+        const t = Array.from(e.changedTouches).find(
+          (touch) => touch.identifier === tap.identifier
+        );
+        if (t && Math.hypot(t.clientX - tap.x, t.clientY - tap.y) <= TAP_SLOP)
+          onBucketTap?.(t);
       }
     } else {
       bucketTap = null;

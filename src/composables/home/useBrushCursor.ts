@@ -1,18 +1,19 @@
 /**
  * 【ブラシカーソル制御 Composable】
- * PC（CSS cursorの動的生成）とモバイル（DOM擬似カーソル）の挙動を統合し、
- * pan / scale を考慮した座標系でカーソル表示を同期するモジュール。
+ * PC・モバイルそれぞれのブラシおよび消しゴムの
+ * カーソル生成・表示・座標補正を管理する。
  *
  * NOTE:
- * - PCは色・サイズ変更時に canvas.toDataURL() でカーソル画像を再生成する（キャッシュなし）。
- * - モバイルはタッチ位置（1本指）に追従。座標補正ロジックに環境差（iOS/Android）のリスクあり。
- * - 座標計算は scale / pan を二重管理（計算）しているため表示がズレるリスクあり。
+ * - PCではCanvasからCSSカーソル画像を動的に生成する。
+ * - モバイルではタッチ位置を補正し、DOMカーソルを表示する。
+ * - ズーム倍率・パン・CanvasのCSS表示倍率を考慮して座標を変換する。
  *
  * TODO:
- * - キャッシュ機構の導入、または `toDataURL` 依存の廃止によるパフォーマンス改善
- * - `canvasRect` のバリデーション強化、および座標補正の環境差の検証・統一
- * - `scale / pan` の二重管理の解消（座標系の一元化）と計算負荷の削減
+ * - カーソル画像のキャッシュによる生成負荷の軽減。
+ * - 座標変換処理の共通化。
+ * - 座標の境界条件および端末ごとの挙動の検証。
  */
+
 import { ref, watch, computed, Ref } from 'vue';
 import type { Color, Point } from '@/types/painter';
 import type { CSSProperties } from 'vue';
@@ -126,7 +127,9 @@ export function useBrushCursor({
     // - Canvas座標系をワールド座標へ変換（pan / scale補正）
     cursorPos.value = {
       x: ((touchEvent.touches[0].clientX - rect.left) / fit - pan) / s,
-      y: ((touchEvent.touches[0].clientY - rect.top + offsetY) / fit - panYVal) / s,
+      y:
+        ((touchEvent.touches[0].clientY - rect.top + offsetY) / fit - panYVal) /
+        s,
     };
 
     cursorVisible.value = true;
@@ -173,13 +176,16 @@ export function useBrushCursor({
     const { r, g, b, a } = selectedColor.value;
 
     // WHY:
-    // - ブラシ状態変更時のみカーソルを再生成する（毎フレーム生成を防ぐ）
-    brushCursor.value = createCircleCursor(Math.max(5, size * (displayLayout?.value.fit ?? 1)), {
-      color: isEraser.value
-        ? 'rgba(80,80,80,0.8)'
-        : `rgba(${r},${g},${b},${a})`,
-      dashed: isEraser.value,
-    });
+    // - ブラシ状態やCanvasの表示サイズの変更時にカーソルを再生成し、毎フレームの生成を防ぐ。
+    brushCursor.value = createCircleCursor(
+      Math.max(5, size * (displayLayout?.value.fit ?? 1)),
+      {
+        color: isEraser.value
+          ? 'rgba(80,80,80,0.8)'
+          : `rgba(${r},${g},${b},${a})`,
+        dashed: isEraser.value,
+      }
+    );
   }
 
   // --- カーソル非表示 ---------------------------------
