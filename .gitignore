@@ -9,6 +9,7 @@ lerna-debug.log*
 .env
 
 node_modules
+/dist/
 dist-ssr
 *.local
 
@@ -27,3 +28,9 @@ dist-ssr
 /test-results/
 /playwright-report/
 /playwright/.cache/
+
+# Vitest test artifacts
+/.vitest/attachments/
+
+# Legacy image assets
+/images/
