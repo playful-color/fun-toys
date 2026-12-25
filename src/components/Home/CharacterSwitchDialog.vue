@@ -4,6 +4,10 @@
     class="character-switch-dialog"
     aria-labelledby="character-switch-message"
     @cancel.prevent="emit('cancel')"
+    @touchstart="guardMultiTouch"
+    @touchmove="guardMultiTouch"
+    @touchend="guardMultiTouch"
+    @touchcancel="guardMultiTouch"
   >
     <p id="character-switch-message" class="message" tabindex="-1" autofocus>
       いまぬってるぬりえがきえちゃうよ？<br />
@@ -43,6 +47,7 @@
  * - ダイアログ外側のタップでは閉じない。
  * - 線画の選択・描画履歴・保存処理は親側に委譲する。
  * - 親側でコンポーネントの表示・非表示を管理する。
+ * - 複数指での同時操作による誤った選択を防止する。
  */
 
 import { ref, onMounted, onBeforeUnmount } from 'vue';
@@ -58,6 +63,29 @@ const emit = defineEmits<{
 }>();
 
 const dialogRef = ref<HTMLDialogElement | null>(null);
+
+// --- 複数指による誤操作の防止 -----------------------
+
+let multiTouchSequence = false;
+
+// WHY:
+// - 複数の指で左右の選択肢に同時に触れた場合、
+//   すべての指を離すまで選択操作を成立させない。
+const guardMultiTouch = (e: TouchEvent): void => {
+  if (e.touches.length > 1) {
+    multiTouchSequence = true;
+  }
+
+  if (!multiTouchSequence) return;
+
+  if (e.cancelable) {
+    e.preventDefault();
+  }
+
+  if (e.touches.length === 0) {
+    multiTouchSequence = false;
+  }
+};
 
 onMounted(() => {
   dialogRef.value?.showModal();

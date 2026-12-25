@@ -45,6 +45,9 @@
  * - ライフサイクルに応じてイベントリスナーや監視処理を管理する。
  * - 線画切り替え候補を保持し、確認操作が行われるまで確定しない。
  * - キャンセル時は候補のみ破棄し、描画内容と保存状態を維持する。
+ * - 確認ダイアログ表示中は描画・履歴・画像出力操作を抑止する。
+ * - 複数指による操作中は線画切り替えの確認を開始しない。
+ * - 端末切り替え・破棄時は未完了の候補読み込みを無効化する。
  *
  * TODO:
  * - Canvasの画像出力処理を共通ユーティリティへ切り出す。
@@ -119,6 +122,12 @@ const {
 // --- 線画切り替え確認用の状態管理 --------------------
 
 const isPreparingCharacterSwitch = ref(false);
+
+// 非同期の候補読み込みを識別するためのID
+let characterSwitchRequestId = 0;
+
+// 画面全体のタッチ操作数
+let activeTouchCount = 0;
 
 const pendingCharacterSwitch = shallowRef<{
   candidate: Awaited<ReturnType<typeof loadCharacterImage>>;
@@ -202,6 +211,30 @@ let prepareDocument:
 let disposed = false;
 let sceneNeedsInit = false;
 
+// --- 確認ダイアログ表示中の入力制御 ------------------
+
+const canAcceptCanvasInput = (): boolean => {
+  return (
+    !disposed && canvasReady.value && pendingCharacterSwitch.value === null
+  );
+};
+
+// WHY:
+// - 描画中だけでなく、描画待ち・ピンチ・バケツの
+//   タップ待ち状態でもダイアログが開かないようにする。
+const trackActiveTouches = (e: TouchEvent): void => {
+  activeTouchCount = e.touches.length;
+};
+
+// WHY:
+// - 読み込み済みの候補だけでなく、読み込み途中の
+//   非同期処理も無効化する。
+const invalidateCharacterSwitch = (): void => {
+  characterSwitchRequestId++;
+  isPreparingCharacterSwitch.value = false;
+  pendingCharacterSwitch.value = null;
+};
+
 // --- リサイズ・デバイス最適化ロジック ----------------
 // 表示サイズの変更だけでは線画・描画履歴・領域キャッシュを再生成しない。
 const handleResize = (): void => {
@@ -250,14 +283,22 @@ const switchDevice = (): void => {
   });
 };
 
+// --- リサイズ・端末切り替え -------------------------
 const handleResizeDevice = (): void => {
   const wasMobile = isMobile.value;
   isMobile.value = window.innerWidth <= 768;
 
-  if (wasMobile !== isMobile.value && canvasReady.value) {
-    switchDevice();
-    return;
+  if (wasMobile !== isMobile.value) {
+    // 端末区分が変わった場合、読み込み途中の候補も含めて破棄する。
+    invalidateCharacterSwitch();
+
+    if (canvasReady.value) {
+      switchDevice();
+      return;
+    }
   }
+
+  // シーンの初期化状態に応じてリサイズ処理を行う。
   if (sceneNeedsInit) initializeScene();
   else if (canvasReady.value) handleResize();
 };
@@ -274,11 +315,10 @@ const getCurrentThumbnail = (): string | null => {
 // 次の線画を選択し、確認用のサムネイルを準備する。
 const prepareCharacterSwitch = async (): Promise<void> => {
   if (
-    disposed ||
-    !canvasReady.value ||
+    !canAcceptCanvasInput() ||
     isPainting?.value ||
-    isPreparingCharacterSwitch.value ||
-    pendingCharacterSwitch.value
+    activeTouchCount > 0 ||
+    isPreparingCharacterSwitch.value
   ) {
     return;
   }
@@ -287,17 +327,22 @@ const prepareCharacterSwitch = async (): Promise<void> => {
 
   if (!originalImage) return;
 
+  const requestId = ++characterSwitchRequestId;
+
   isPreparingCharacterSwitch.value = true;
 
   try {
     const src = selectNextCharacterSrc();
     const candidate = await loadCharacterImage(src);
 
-    // 読み込み中に描画状態や線画が変化していないか確認する。
+    // WHY:
+    // - 端末切り替えやページ移動などで無効化された
+    //   古い読み込み結果を使用しない。
     if (
-      disposed ||
-      !canvasReady.value ||
+      requestId !== characterSwitchRequestId ||
+      !canAcceptCanvasInput() ||
       isPainting?.value ||
+      activeTouchCount > 0 ||
       candidate.isMobile !== isMobile.value ||
       props.characters[0]?.img !== originalImage
     ) {
@@ -308,6 +353,8 @@ const prepareCharacterSwitch = async (): Promise<void> => {
 
     if (!currentThumbnail) return;
 
+    hideCursor();
+
     pendingCharacterSwitch.value = {
       candidate,
       currentThumbnail,
@@ -315,24 +362,31 @@ const prepareCharacterSwitch = async (): Promise<void> => {
     };
   } catch (error) {
     // 画像読み込み失敗時は現在のぬり絵を維持する。
-    console.warn('ぬり絵の切り替え準備に失敗しました。', error);
+    if (!disposed && requestId === characterSwitchRequestId) {
+      console.warn('ぬり絵の切り替え準備に失敗しました。', error);
+    }
   } finally {
-    isPreparingCharacterSwitch.value = false;
+    // 古い処理が新しい読み込み状態を解除しないようにする。
+    if (requestId === characterSwitchRequestId) {
+      isPreparingCharacterSwitch.value = false;
+    }
   }
 };
 
 // 候補を破棄し、現在の描画内容を維持する。
 const cancelCharacterSwitch = (): void => {
-  pendingCharacterSwitch.value = null;
+  if (activeTouchCount > 0) return;
+
+  invalidateCharacterSwitch();
 };
 
 // ダイアログで選択された線画への切り替えを確定する。
 const confirmCharacterSwitch = (): void => {
   const pending = pendingCharacterSwitch.value;
 
-  if (!pending) return;
+  if (!pending || activeTouchCount > 0) return;
 
-  pendingCharacterSwitch.value = null;
+  invalidateCharacterSwitch();
 
   if (
     disposed ||
@@ -375,7 +429,9 @@ defineExpose({
 
 // --- 画像出力（ダウンロード） -----------------------
 const saveImage = (): void => {
-  if (!paintCanvas.value || !lineCanvas.value) return;
+  if (!canAcceptCanvasInput() || !paintCanvas.value || !lineCanvas.value) {
+    return;
+  }
 
   const width = lineCanvas.value.width;
   const height = lineCanvas.value.height;
@@ -414,6 +470,21 @@ onMounted(() => {
     resizeObserver.observe(canvasWrapper.value);
   }
 
+  window.addEventListener('touchstart', trackActiveTouches, {
+    capture: true,
+    passive: true,
+  });
+
+  window.addEventListener('touchend', trackActiveTouches, {
+    capture: true,
+    passive: true,
+  });
+
+  window.addEventListener('touchcancel', trackActiveTouches, {
+    capture: true,
+    passive: true,
+  });
+
   // --- スパークエフェクト専用駆動ループ ---
   const canvas = sparkCanvas.value;
   if (!canvas) return;
@@ -441,6 +512,7 @@ onMounted(() => {
 
   loop();
 
+  // --- クリーンアップ --------------------------------
   onUnmounted((): void => {
     if (animationId !== null) {
       cancelAnimationFrame(animationId);
@@ -466,21 +538,40 @@ onMounted(() => {
   });
 
   startDrawing = (e) => {
-    if (!canvasReady.value) return;
+    if (!canAcceptCanvasInput()) return;
+
     if (props.isBucket) {
-      if (canvasReady.value && e instanceof MouseEvent && e.button === 0) {
+      if (e instanceof MouseEvent && e.button === 0) {
         emit('closePalette');
         painter.fillBucketAt(e);
       }
       return;
     }
+
     painter.startDrawing(e);
   };
-  draw = painter.draw;
+
+  draw = (e) => {
+    if (!canAcceptCanvasInput()) return;
+
+    painter.draw(e);
+  };
+
   stopDrawing = painter.stopDrawing;
   isPainting = painter.isPainting;
-  undo = painter.undo;
-  redo = painter.redo;
+
+  undo = () => {
+    if (!canAcceptCanvasInput()) return;
+
+    painter.undo();
+  };
+
+  redo = () => {
+    if (!canAcceptCanvasInput()) return;
+
+    painter.redo();
+  };
+
   resetPaint = painter.resetPaint;
   refreshScene = painter.refreshScene;
   prepareDocument = painter.prepareDocument;
@@ -507,22 +598,64 @@ onMounted(() => {
       clampPan,
       isBucket: computed(() => props.isBucket),
       onBucketTap: (touch) => {
-        if (!canvasReady.value) return;
+        if (!canAcceptCanvasInput()) return;
+
         emit('closePalette');
         painter.fillBucketAt(touch);
       },
     });
 
-  paintCanvas.value?.addEventListener('touchstart', handleTouchStart, {
+  // WHY:
+  // - 操作禁止中に始まったタッチは、ダイアログが閉じた後も
+  //   指を離すまで描画操作として扱わない。
+  let ignoreCanvasTouch = false;
+
+  const onCanvasTouchStart = (e: TouchEvent): void => {
+    if (!canAcceptCanvasInput() || ignoreCanvasTouch) {
+      ignoreCanvasTouch = true;
+      e.preventDefault();
+      return;
+    }
+
+    handleTouchStart(e);
+  };
+
+  const onCanvasTouchMove = (e: TouchEvent): void => {
+    if (!canAcceptCanvasInput() || ignoreCanvasTouch) {
+      e.preventDefault();
+      return;
+    }
+
+    handleTouchMove(e);
+  };
+
+  const onCanvasTouchEnd = (e: TouchEvent): void => {
+    if (ignoreCanvasTouch) {
+      e.preventDefault();
+
+      if (e.targetTouches.length === 0) {
+        ignoreCanvasTouch = false;
+      }
+
+      return;
+    }
+
+    handleTouchEnd(e);
+  };
+
+  paintCanvas.value?.addEventListener('touchstart', onCanvasTouchStart, {
     passive: false,
   });
-  paintCanvas.value?.addEventListener('touchmove', handleTouchMove, {
+
+  paintCanvas.value?.addEventListener('touchmove', onCanvasTouchMove, {
     passive: false,
   });
-  paintCanvas.value?.addEventListener('touchend', handleTouchEnd, {
+
+  paintCanvas.value?.addEventListener('touchend', onCanvasTouchEnd, {
     passive: false,
   });
-  paintCanvas.value?.addEventListener('touchcancel', handleTouchEnd, {
+
+  paintCanvas.value?.addEventListener('touchcancel', onCanvasTouchEnd, {
     passive: false,
   });
 
@@ -558,9 +691,17 @@ onMounted(() => {
 // --- クリーンアップ --------------------------------
 onUnmounted(() => {
   disposed = true;
+
+  // 読み込み途中の切り替え候補も無効化する。
+  invalidateCharacterSwitch();
+
   resizeObserver?.disconnect();
+
   window.removeEventListener('resize', handleResizeDevice);
   window.removeEventListener('orientationchange', handleResizeDevice);
+  window.removeEventListener('touchstart', trackActiveTouches, true);
+  window.removeEventListener('touchend', trackActiveTouches, true);
+  window.removeEventListener('touchcancel', trackActiveTouches, true);
 });
 </script>
 

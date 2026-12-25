@@ -145,7 +145,6 @@
         <span class="label">ほぞん</span>
       </button>
       <button
-        @touchstart.prevent="emit('randomCharacter')"
         @click.prevent="emit('randomCharacter')"
         :disabled="isPainting"
         class="icon-button"
