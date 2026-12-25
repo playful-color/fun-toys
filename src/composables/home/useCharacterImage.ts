@@ -26,16 +26,22 @@ interface ChangeRandomCharacterOptions {
   onAfterChange?: () => void;
 }
 
+/** 切り替え確定前の読み込み済みキャラクター候補 */
+interface CharacterCandidate {
+  src: string;
+  img: HTMLImageElement;
+  isMobile: boolean;
+}
+
 export function useCharacterImage(isMobile: Ref<boolean>) {
   const currentImage: Ref<string | null> = ref(null);
   const getStorageKey = (): string =>
     isMobile.value ? 'currentCharacterSrc_sp' : 'currentCharacterSrc_pc';
 
-  // --- ランダムキャラクター取得（重複回避） ------------
-  const getRandomCharacterSrc = (): string => {
+  // --- ランダムキャラクター選択（重複回避） ------------
+  const selectNextCharacterSrc = (): string => {
     const images = isMobile.value ? spImages : pcImages;
-    const key = getStorageKey();
-    const savedSrc = localStorage.getItem(key);
+    const savedSrc = localStorage.getItem(getStorageKey());
 
     let newSrc: string;
 
@@ -43,7 +49,13 @@ export function useCharacterImage(isMobile: Ref<boolean>) {
       newSrc = images[Math.floor(Math.random() * images.length)];
     } while (newSrc === savedSrc && images.length > 1);
 
-    localStorage.setItem(key, newSrc);
+    return newSrc;
+  };
+
+  // --- ランダムキャラクター取得・保存 -----------------
+  const getRandomCharacterSrc = (): string => {
+    const newSrc = selectNextCharacterSrc();
+    localStorage.setItem(getStorageKey(), newSrc);
     return newSrc;
   };
 
@@ -60,34 +72,84 @@ export function useCharacterImage(isMobile: Ref<boolean>) {
     return randomSrc;
   };
 
-  // --- キャラクター変更 -------------------------------
-  const changeRandomCharacter = (
-    options: ChangeRandomCharacterOptions = {}
+  // --- キャラクター候補画像の読み込み -----------------
+  const loadCharacterImage = (src: string): Promise<CharacterCandidate> => {
+    const mobile = isMobile.value;
+
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+
+      img.onload = () => {
+        resolve({
+          src,
+          img,
+          isMobile: mobile,
+        });
+      };
+
+      img.onerror = () => {
+        reject(new Error(`画像の読み込みに失敗しました: ${src}`));
+      };
+
+      img.src = src;
+    });
+  };
+
+  // --- キャラクター差し替え ---------------------------
+  const replaceCharacter = (
+    img: HTMLImageElement,
+    options: ChangeRandomCharacterOptions
   ): void => {
     const { resetPaint, characters, onAfterChange } = options;
 
+    resetPaint?.();
+
+    if (characters) {
+      characters.splice(0, characters.length, {
+        img,
+        x: 0,
+        y: 0,
+        width: isMobile.value ? 400 : 1000,
+        height:
+          (isMobile.value ? 400 : 1000) *
+          (img.naturalHeight / img.naturalWidth),
+      });
+    }
+
+    onAfterChange?.();
+  };
+
+  // --- 指定されたキャラクターへの変更 -----------------
+  const changeCharacter = (
+    candidate: CharacterCandidate,
+    options: ChangeRandomCharacterOptions = {}
+  ): boolean => {
+    // WHY:
+    // - 候補の選択後に端末判定が変化した場合、
+    //   異なる端末用の線画への切り替えを防ぐ。
+    if (candidate.isMobile !== isMobile.value) return false;
+
+    if (!candidate.img.complete || !candidate.img.naturalWidth) return false;
+
+    localStorage.setItem(getStorageKey(), candidate.src);
+    replaceCharacter(candidate.img, options);
+
+    return true;
+  };
+
+  // --- ランダムキャラクター変更 -----------------------
+  const changeRandomCharacter = (
+    options: ChangeRandomCharacterOptions = {}
+  ): void => {
     const newSrc = getRandomCharacterSrc();
 
     const img = new Image();
-    img.src = newSrc;
 
     img.onload = () => {
-      resetPaint?.();
-
-      if (characters) {
-        characters.splice(0, characters.length, {
-          img,
-          x: 0,
-          y: 0,
-          width: isMobile.value ? 400 : 1000,
-          height:
-            (isMobile.value ? 400 : 1000) *
-            (img.naturalHeight / img.naturalWidth),
-        });
-      }
-
-      onAfterChange?.();
+      replaceCharacter(img, options);
     };
+
+    img.src = newSrc;
   };
 
   // --- 端末とキャラ整合性チェック ----------------------
@@ -128,8 +190,11 @@ export function useCharacterImage(isMobile: Ref<boolean>) {
 
   return {
     currentImage,
+    selectNextCharacterSrc,
     getRandomCharacterSrc,
     loadRandomCharacterOnce,
+    loadCharacterImage,
+    changeCharacter,
     changeRandomCharacter,
     ensureCharacterMatchesDevice,
     getCurrentImageType,

@@ -9,6 +9,8 @@
  * - 操作の追加時は条件に応じて差分描画を行い、再描画の負荷を軽減する。
  * - 古い描画履歴は確定画像に統合し、履歴の肥大化を防ぐ。
  * - 確定画像には線画やスパークエフェクトを含めない。
+ * - サムネイル・保存用の描画画像はズーム・パンを適用せず、
+ *   確定画像と現在の履歴位置までの操作から再構築する。
  */
 
 import type { Ref } from 'vue';
@@ -69,21 +71,70 @@ export function useRendering({
     }
     loadedBase = base;
   }
+
+  // --- 等倍・移動なしの描画再構築 ----------------------
+  function renderUntransformed(
+    base: ImageData | null,
+    actions: PaintAction[],
+    width: number,
+    height: number,
+    willReadFrequently = false
+  ): CanvasRenderingContext2D | null {
+    const target = document.createElement('canvas');
+    target.width = width;
+    target.height = height;
+
+    const ctx = target.getContext('2d', {
+      willReadFrequently,
+    });
+
+    if (!ctx) return null;
+
+    if (base) ctx.putImageData(base, 0, 0);
+
+    // 等倍・移動なし。線画やキラキラ演出は焼き込まない。
+    for (const action of actions) {
+      drawAction(ctx, action, bucketFill);
+    }
+
+    return ctx;
+  }
+
+  // --- 描画履歴の圧縮 --------------------------------
   function compact(
     base: ImageData | null,
     oldActions: PaintAction[]
   ): ImageData | null {
     const view = paintCanvas.value;
+
     if (!sceneReady || !view?.width || !view.height) return null;
-    const target = document.createElement('canvas');
-    target.width = Math.max(view.width, base?.width ?? 0);
-    target.height = Math.max(view.height, base?.height ?? 0);
-    const ctx = target.getContext('2d', { willReadFrequently: true });
+
+    const width = Math.max(view.width, base?.width ?? 0);
+    const height = Math.max(view.height, base?.height ?? 0);
+
+    const ctx = renderUntransformed(base, oldActions, width, height, true);
+
     if (!ctx) return null;
-    if (base) ctx.putImageData(base, 0, 0);
-    // 等倍・移動なし。線画やキラキラ演出は焼き込まない。
-    for (const action of oldActions) drawAction(ctx, action, bucketFill);
-    return ctx.getImageData(0, 0, target.width, target.height);
+
+    return ctx.getImageData(0, 0, width, height);
+  }
+
+  // --- サムネイル・保存用の描画画像生成 -----------------
+  function createPaintSnapshot(): HTMLCanvasElement | null {
+    const view = paintCanvas.value;
+
+    if (!sceneReady || !view?.width || !view.height) return null;
+
+    const base = painterStore.getBaseSnapshot();
+
+    // WHY:
+    // - Undo後の状態を正しく反映するため、
+    //   actionIndexより後ろの履歴は再構築に含めない。
+    const actions = painterStore.actions.slice(0, painterStore.actionIndex + 1);
+
+    const ctx = renderUntransformed(base, actions, view.width, view.height);
+
+    return ctx?.canvas ?? null;
   }
 
   function ensureCache(): boolean {
@@ -157,5 +208,11 @@ export function useRendering({
     ctx.drawImage(cache, 0, 0);
     ctx.setTransform(scale.value, 0, 0, scale.value, panX.value, panY.value);
   }
-  return { redrawPaint, compact, invalidate, setSceneReady };
+  return {
+    redrawPaint,
+    compact,
+    invalidate,
+    setSceneReady,
+    createPaintSnapshot,
+  };
 }
