@@ -9,7 +9,7 @@
  * - 操作の追加時は条件に応じて差分描画を行い、再描画の負荷を軽減する。
  * - 古い描画履歴は確定画像に統合し、履歴の肥大化を防ぐ。
  * - 確定画像には線画やスパークエフェクトを含めない。
- * - サムネイル用の描画画像はズーム・パンを適用せず、
+ * - サムネイル・保存用の描画画像はズーム・パンを適用せず、
  *   確定画像と現在の履歴位置までの操作から再構築する。
  */
 
@@ -119,7 +119,7 @@ export function useRendering({
     return ctx.getImageData(0, 0, width, height);
   }
 
-  // --- サムネイル用の描画画像生成 ----------------------
+  // --- サムネイル・保存用の描画画像生成 -----------------
   function createPaintSnapshot(): HTMLCanvasElement | null {
     const view = paintCanvas.value;
 

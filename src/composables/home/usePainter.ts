@@ -10,7 +10,7 @@
  * - 線画の配置確定後に保存済みの描画を復元する。
  * - 描画のリセット時はStore・Canvas・領域キャッシュ・演出状態を初期化する。
  * - 描画履歴の永続化はStoreを通じて行う。
- * - サムネイル生成時は基準座標の描画内容と線画を合成し、
+ * - サムネイル・保存画像は基準座標の描画内容と線画を合成し、
  *   現在の描画状態や保存データを変更しない。
  *
  * TODO:
@@ -163,8 +163,8 @@ export function usePainter({
     redrawPaint();
   }
 
-  // --- サムネイル画像生成 -----------------------------
-  function createThumbnail(): string | null {
+  // --- ぬり絵画像生成（サムネイル・保存共通） -----------
+  function createPaintingImage(maxSize?: number): string | null {
     if (!sceneReady || isPainting.value) return null;
 
     if (
@@ -179,14 +179,12 @@ export function usePainter({
     if (!paint) return null;
 
     // WHY:
-    // - ダイアログ表示用の画像なので、基準Canvasの縦横比を
-    //   維持したまま縮小し、画像データの肥大化を防ぐ。
-    const MAX_THUMBNAIL_SIZE = 480;
-
-    const ratio = Math.min(
-      1,
-      MAX_THUMBNAIL_SIZE / Math.max(paint.width, paint.height)
-    );
+    // - サムネイルは縦横比を維持したまま縮小し、
+    //   保存画像は基準Canvasの解像度を維持する。
+    const ratio =
+      maxSize === undefined
+        ? 1
+        : Math.min(1, maxSize / Math.max(paint.width, paint.height));
 
     const out = document.createElement('canvas');
     out.width = Math.max(1, Math.round(paint.width * ratio));
@@ -200,7 +198,7 @@ export function usePainter({
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, out.width, out.height);
 
-    // 基準座標をサムネイルのサイズへ変換する。
+    // 基準座標を出力画像のサイズへ変換する。
     ctx.setTransform(
       out.width / paint.width,
       0,
@@ -221,6 +219,18 @@ export function usePainter({
     }
 
     return out.toDataURL('image/png');
+  }
+
+  // --- サムネイル画像生成 -----------------------------
+  function createThumbnail(): string | null {
+    const MAX_THUMBNAIL_SIZE = 480;
+
+    return createPaintingImage(MAX_THUMBNAIL_SIZE);
+  }
+
+  // --- 保存用画像生成 --------------------------------
+  function createSaveImage(): string | null {
+    return createPaintingImage();
   }
 
   // --- スケール基準値 --------------------------------
@@ -284,5 +294,6 @@ export function usePainter({
     redo,
     resetPaint,
     createThumbnail,
+    createSaveImage,
   };
 }

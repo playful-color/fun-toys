@@ -48,6 +48,7 @@
  * - 確認ダイアログ表示中は描画・履歴・画像出力操作を抑止する。
  * - 複数指による操作中は線画切り替えの確認を開始しない。
  * - 端末切り替え・破棄時は未完了の候補読み込みを無効化する。
+ * - 保存画像はズーム・パンを適用せず、基準座標から生成する。
  *
  * TODO:
  * - Canvasの画像出力処理を共通ユーティリティへ切り出す。
@@ -202,6 +203,7 @@ let redo: (() => void) | undefined;
 let resetPaint: (() => void) | undefined;
 let refreshScene: (() => void) | undefined;
 let createThumbnail: (() => string | null) | undefined;
+let createSaveImage: (() => string | null) | undefined;
 
 let lineCtx: CanvasRenderingContext2D | null = null;
 let resizeObserver: ResizeObserver | null = null;
@@ -429,29 +431,16 @@ defineExpose({
 
 // --- 画像出力（ダウンロード） -----------------------
 const saveImage = (): void => {
-  if (!canAcceptCanvasInput() || !paintCanvas.value || !lineCanvas.value) {
-    return;
-  }
+  if (!canAcceptCanvasInput()) return;
 
-  const width = lineCanvas.value.width;
-  const height = lineCanvas.value.height;
+  const image = createSaveImage?.();
 
-  const out = document.createElement('canvas');
-  out.width = width;
-  out.height = height;
+  if (!image || image === 'data:,') return;
 
-  const ctx = out.getContext('2d');
-  if (!ctx) return;
-
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, 0, width, height);
-
-  ctx.drawImage(paintCanvas.value, 0, 0, width, height);
-  ctx.drawImage(lineCanvas.value, 0, 0, width, height);
-
+  // ファイル名の重複による上書きを防ぐ。
   const link = document.createElement('a');
-  link.download = 'painting.png';
-  link.href = out.toDataURL('image/png');
+  link.download = `painting-${Date.now()}.png`;
+  link.href = image;
   link.click();
 };
 
@@ -576,6 +565,7 @@ onMounted(() => {
   refreshScene = painter.refreshScene;
   prepareDocument = painter.prepareDocument;
   createThumbnail = painter.createThumbnail;
+  createSaveImage = painter.createSaveImage;
 
   const { handleTouchStart, handleTouchMove, handleTouchEnd } =
     useTouchGestures({
