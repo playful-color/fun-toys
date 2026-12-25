@@ -146,8 +146,12 @@
       </button>
       <button
         @click.prevent="emit('randomCharacter')"
+        @touchstart.prevent="onRandomSwitchTouchStart"
+        @touchmove.prevent="onRandomSwitchTouchMove"
+        @touchend.prevent="onRandomSwitchTouchEnd"
+        @touchcancel="cancelRandomSwitchTouch"
         :disabled="isPainting"
-        class="icon-button"
+        class="icon-button random-switch-btn"
       >
         <font-awesome-icon icon="dice" />
         <span class="label">ランダムきりかえ</span>
@@ -245,6 +249,86 @@ function onEraserClick() {
   emit('update:showColorPicker', false);
 }
 
+// --- ランダム切り替えのタップ制御 -------------------
+
+let randomSwitchTouch: {
+  identifier: number;
+  x: number;
+  y: number;
+} | null = null;
+
+const cancelRandomSwitchTouch = (): void => {
+  randomSwitchTouch = null;
+};
+
+const onRandomSwitchTouchStart = (e: TouchEvent): void => {
+  cancelRandomSwitchTouch();
+
+  if (props.isPainting || e.touches.length !== 1) return;
+
+  const touch = e.touches[0];
+
+  randomSwitchTouch = {
+    identifier: touch.identifier,
+    x: touch.clientX,
+    y: touch.clientY,
+  };
+};
+
+const onRandomSwitchTouchMove = (e: TouchEvent): void => {
+  if (!randomSwitchTouch) return;
+
+  const touch = e.touches[0];
+
+  if (
+    e.touches.length !== 1 ||
+    !touch ||
+    touch.identifier !== randomSwitchTouch.identifier ||
+    Math.hypot(
+      touch.clientX - randomSwitchTouch.x,
+      touch.clientY - randomSwitchTouch.y
+    ) > 10
+  ) {
+    cancelRandomSwitchTouch();
+  }
+};
+
+const onRandomSwitchTouchEnd = (e: TouchEvent): void => {
+  const tap = randomSwitchTouch;
+
+  cancelRandomSwitchTouch();
+
+  if (!tap || props.isPainting || e.touches.length !== 0) return;
+
+  const touch = Array.from(e.changedTouches).find(
+    (t) => t.identifier === tap.identifier
+  );
+
+  if (!touch) return;
+
+  if (Math.hypot(touch.clientX - tap.x, touch.clientY - tap.y) > 10) return;
+
+  const button = e.currentTarget as HTMLButtonElement;
+  const rect = button.getBoundingClientRect();
+
+  if (
+    touch.clientX < rect.left ||
+    touch.clientX > rect.right ||
+    touch.clientY < rect.top ||
+    touch.clientY > rect.bottom
+  )
+    return;
+
+  emit('randomCharacter');
+};
+
+// 別の場所に2本目の指が触れた場合もタップを取り消す。
+const guardRandomSwitchMultiTouch = (e: TouchEvent): void => {
+  if (e.touches.length > 1) {
+    cancelRandomSwitchTouch();
+  }
+};
+
 // --- 双方向バインド状態 -----------------------------
 const localIsEraser = computed({
   get: () => props.isEraser,
@@ -291,12 +375,20 @@ const onResize = () => {
 onMounted(() => {
   window.addEventListener('resize', onResize);
   window.addEventListener('resize', updateToolbarPosition);
+
+  window.addEventListener('touchstart', guardRandomSwitchMultiTouch, {
+    capture: true,
+    passive: true,
+  });
+
   updateToolbarPosition();
 });
 
 onBeforeUnmount(() => {
   window.removeEventListener('resize', onResize);
   window.removeEventListener('resize', updateToolbarPosition);
+
+  window.removeEventListener('touchstart', guardRandomSwitchMultiTouch, true);
 });
 
 // --- カラーピッカー位置 -----------------------------
@@ -455,5 +547,8 @@ const updateToolbarPosition = () => {
       }
     }
   }
+}
+.random-switch-btn {
+  touch-action: manipulation;
 }
 </style>
