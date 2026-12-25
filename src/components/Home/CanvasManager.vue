@@ -43,12 +43,22 @@
  * - 線画の切り替え時は描画履歴と領域キャッシュを同期する。
  * - 画像出力時は描画と線画を合成し、PNG形式で保存する。
  * - ライフサイクルに応じてイベントリスナーや監視処理を管理する。
+ * - 線画切り替え候補を保持し、確認操作が行われるまで確定しない。
+ * - キャンセル時は候補のみ破棄し、描画内容と保存状態を維持する。
  *
  * TODO:
  * - Canvasの画像出力処理を共通ユーティリティへ切り出す。
  */
 
-import { ref, computed, onMounted, onUnmounted, nextTick, type Ref } from 'vue';
+import {
+  ref,
+  shallowRef,
+  computed,
+  onMounted,
+  onUnmounted,
+  nextTick,
+  type Ref,
+} from 'vue';
 import type {
   Color,
   Character,
@@ -98,8 +108,37 @@ const isMobile = ref(window.innerWidth <= 768);
 const isPinching = ref(false);
 const canvasReady = ref(false);
 
-const { loadRandomCharacterOnce, changeRandomCharacter } =
-  useCharacterImage(isMobile);
+const {
+  loadRandomCharacterOnce,
+  changeRandomCharacter,
+  selectNextCharacterSrc,
+  loadCharacterImage,
+  changeCharacter,
+} = useCharacterImage(isMobile);
+
+// --- 線画切り替え確認用の状態管理 --------------------
+
+const isPreparingCharacterSwitch = ref(false);
+
+const pendingCharacterSwitch = shallowRef<{
+  candidate: Awaited<ReturnType<typeof loadCharacterImage>>;
+  currentThumbnail: string;
+  originalImage: HTMLImageElement;
+} | null>(null);
+
+// WHY:
+// - 候補画像はCanvasManager内で保持する。
+// - 親コンポーネントには表示に必要な情報だけを公開する。
+const switchPreview = computed(() => {
+  const pending = pendingCharacterSwitch.value;
+
+  if (!pending) return null;
+
+  return {
+    currentThumbnail: pending.currentThumbnail,
+    nextThumbnail: pending.candidate.src,
+  };
+});
 
 // --- 描画・操作系子モジュール（Composable）の展開 -----
 const { initCtx, centerAllCharacters, drawAllCharacters } =
@@ -223,21 +262,6 @@ const handleResizeDevice = (): void => {
   else if (canvasReady.value) handleResize();
 };
 
-const changeCharacterFromButton = (): void => {
-  if (!canvasReady.value || isPainting?.value) return;
-
-  canvasReady.value = false;
-
-  changeRandomCharacter({
-    resetPaint,
-    characters: props.characters,
-    onAfterChange: async () => {
-      await nextTick();
-      initializeScene();
-    },
-  });
-};
-
 // --- 現在のぬり絵のサムネイル取得 --------------------
 const getCurrentThumbnail = (): string | null => {
   if (!canvasReady.value || isPainting?.value) return null;
@@ -245,8 +269,107 @@ const getCurrentThumbnail = (): string | null => {
   return createThumbnail?.() ?? null;
 };
 
+// --- 線画切り替え確認 -------------------------------
+
+// 次の線画を選択し、確認用のサムネイルを準備する。
+const prepareCharacterSwitch = async (): Promise<void> => {
+  if (
+    disposed ||
+    !canvasReady.value ||
+    isPainting?.value ||
+    isPreparingCharacterSwitch.value ||
+    pendingCharacterSwitch.value
+  ) {
+    return;
+  }
+
+  const originalImage = props.characters[0]?.img;
+
+  if (!originalImage) return;
+
+  isPreparingCharacterSwitch.value = true;
+
+  try {
+    const src = selectNextCharacterSrc();
+    const candidate = await loadCharacterImage(src);
+
+    // 読み込み中に描画状態や線画が変化していないか確認する。
+    if (
+      disposed ||
+      !canvasReady.value ||
+      isPainting?.value ||
+      candidate.isMobile !== isMobile.value ||
+      props.characters[0]?.img !== originalImage
+    ) {
+      return;
+    }
+
+    const currentThumbnail = getCurrentThumbnail();
+
+    if (!currentThumbnail) return;
+
+    pendingCharacterSwitch.value = {
+      candidate,
+      currentThumbnail,
+      originalImage,
+    };
+  } catch (error) {
+    // 画像読み込み失敗時は現在のぬり絵を維持する。
+    console.warn('ぬり絵の切り替え準備に失敗しました。', error);
+  } finally {
+    isPreparingCharacterSwitch.value = false;
+  }
+};
+
+// 候補を破棄し、現在の描画内容を維持する。
+const cancelCharacterSwitch = (): void => {
+  pendingCharacterSwitch.value = null;
+};
+
+// ダイアログで選択された線画への切り替えを確定する。
+const confirmCharacterSwitch = (): void => {
+  const pending = pendingCharacterSwitch.value;
+
+  if (!pending) return;
+
+  pendingCharacterSwitch.value = null;
+
+  if (
+    disposed ||
+    !canvasReady.value ||
+    isPainting?.value ||
+    pending.candidate.isMobile !== isMobile.value ||
+    props.characters[0]?.img !== pending.originalImage
+  ) {
+    return;
+  }
+
+  canvasReady.value = false;
+
+  const changed = changeCharacter(pending.candidate, {
+    resetPaint,
+    characters: props.characters,
+    onAfterChange: async () => {
+      // 新しいぬり絵は等倍・中央配置から開始する。
+      scale.value = 1;
+      panX.value = 0;
+      panY.value = 0;
+
+      await nextTick();
+      initializeScene();
+    },
+  });
+
+  if (!changed) {
+    canvasReady.value = true;
+  }
+};
+
 defineExpose({
-  changeRandomCharacter: changeCharacterFromButton,
+  switchPreview,
+  prepareCharacterSwitch,
+  cancelCharacterSwitch,
+  confirmCharacterSwitch,
   getCurrentThumbnail,
 });
 

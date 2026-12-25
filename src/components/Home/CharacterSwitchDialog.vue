@@ -5,7 +5,7 @@
     aria-labelledby="character-switch-message"
     @cancel.prevent="emit('cancel')"
   >
-    <p id="character-switch-message" class="message">
+    <p id="character-switch-message" class="message" tabindex="-1" autofocus>
       いまぬってるぬりえがきえちゃうよ？<br />
       あたらしいぬりえにする？
     </p>
@@ -14,7 +14,6 @@
       <button
         type="button"
         class="choice cancel-choice"
-        autofocus
         @click="emit('cancel')"
       >
         <img :src="currentThumbnail" alt="" />
@@ -101,6 +100,10 @@ onBeforeUnmount(() => {
   font-size: clamp(14px, 3.8vw, 20px);
   font-weight: bold;
   line-height: 1.7;
+
+  &:focus {
+    outline: none;
+  }
 }
 
 .choices {

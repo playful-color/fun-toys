@@ -29,6 +29,14 @@
       @updateUndoRedo="setUndoRedo"
       @updateSaveImage="setSaveImage"
     />
+
+    <CharacterSwitchDialog
+      v-if="switchPreview"
+      :current-thumbnail="switchPreview.currentThumbnail"
+      :next-thumbnail="switchPreview.nextThumbnail"
+      @cancel="cancelCharacterSwitch"
+      @confirm="confirmCharacterSwitch"
+    />
   </div>
 </template>
 
@@ -43,13 +51,15 @@
  * - 選択色とカラー履歴はuseColorStoreで管理する。
  * - Undo/Redo・画像出力・線画切り替えはCanvasManagerに委譲する。
  * - ToolbarとCanvasManager間で操作状態を同期する。
+ * - 線画切り替え確認ダイアログの表示と選択イベントを連携する。
  */
 
-import { ref } from 'vue';
+import { ref, computed } from 'vue';
 import type { Character, BrushType } from '@/types/painter';
 import CanvasManager from '@/components/Home/CanvasManager.vue';
 import Toolbar from '@/components/Home/Toolbar.vue';
 import { useColorStore } from '@/stores/useColorStore';
+import CharacterSwitchDialog from '@/components/Home/CharacterSwitchDialog.vue';
 
 // ==================================================
 // ストア
@@ -121,8 +131,22 @@ function setSaveImage(fn: () => void) {
 // ==================================================
 const canvasManagerRef = ref<InstanceType<typeof CanvasManager> | null>(null);
 
+// --- 線画切り替え確認 -------------------------------
+
+const switchPreview = computed(
+  () => canvasManagerRef.value?.switchPreview ?? null
+);
+
 function changeRandomCharacter() {
-  canvasManagerRef.value?.changeRandomCharacter();
+  void canvasManagerRef.value?.prepareCharacterSwitch();
+}
+
+function cancelCharacterSwitch() {
+  canvasManagerRef.value?.cancelCharacterSwitch();
+}
+
+function confirmCharacterSwitch() {
+  canvasManagerRef.value?.confirmCharacterSwitch();
 }
 </script>
 
