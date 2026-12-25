@@ -10,6 +10,8 @@
  * - 線画の配置確定後に保存済みの描画を復元する。
  * - 描画のリセット時はStore・Canvas・領域キャッシュ・演出状態を初期化する。
  * - 描画履歴の永続化はStoreを通じて行う。
+ * - サムネイル生成時は基準座標の描画内容と線画を合成し、
+ *   現在の描画状態や保存データを変更しない。
  *
  * TODO:
  * - 描画状態の管理方法の整理。
@@ -67,14 +69,15 @@ export function usePainter({
   const bucket = useBucket({ paintCanvasRef: paintCanvas, characters });
 
   // --- サブモジュール初期化（描画・座標・操作） ---------
-  const { redrawPaint, compact, setSceneReady } = useRendering({
-    paintCanvas,
-    scale,
-    panX,
-    panY,
-    painterStore,
-    bucketFill: bucket.drawBucket,
-  });
+  const { redrawPaint, compact, setSceneReady, createPaintSnapshot } =
+    useRendering({
+      paintCanvas,
+      scale,
+      panX,
+      panY,
+      painterStore,
+      bucketFill: bucket.drawBucket,
+    });
 
   const { getEventPos, getBucketPoint } = useCoordinate({
     paintCanvas,
@@ -160,6 +163,66 @@ export function usePainter({
     redrawPaint();
   }
 
+  // --- サムネイル画像生成 -----------------------------
+  function createThumbnail(): string | null {
+    if (!sceneReady || isPainting.value) return null;
+
+    if (
+      !characters.length ||
+      characters.some((ch) => !ch.img.complete || !ch.img.naturalWidth)
+    ) {
+      return null;
+    }
+
+    const paint = createPaintSnapshot();
+
+    if (!paint) return null;
+
+    // WHY:
+    // - ダイアログ表示用の画像なので、基準Canvasの縦横比を
+    //   維持したまま縮小し、画像データの肥大化を防ぐ。
+    const MAX_THUMBNAIL_SIZE = 480;
+
+    const ratio = Math.min(
+      1,
+      MAX_THUMBNAIL_SIZE / Math.max(paint.width, paint.height)
+    );
+
+    const out = document.createElement('canvas');
+    out.width = Math.max(1, Math.round(paint.width * ratio));
+    out.height = Math.max(1, Math.round(paint.height * ratio));
+
+    const ctx = out.getContext('2d');
+
+    if (!ctx) return null;
+
+    // --- 白背景 ---------------------------------------
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, out.width, out.height);
+
+    // 基準座標をサムネイルのサイズへ変換する。
+    ctx.setTransform(
+      out.width / paint.width,
+      0,
+      0,
+      out.height / paint.height,
+      0,
+      0
+    );
+
+    // --- 描画内容 -------------------------------------
+    ctx.drawImage(paint, 0, 0);
+
+    // --- 線画 -----------------------------------------
+    // 表示用lineCanvasはズーム・パン適用済みのため、
+    // キャラクターの基準座標から直接描画する。
+    for (const ch of characters) {
+      ctx.drawImage(ch.img, ch.x, ch.y, ch.width, ch.height);
+    }
+
+    return out.toDataURL('image/png');
+  }
+
   // --- スケール基準値 --------------------------------
   const initialScale = ref<number>(1);
 
@@ -220,5 +283,6 @@ export function usePainter({
     undo,
     redo,
     resetPaint,
+    createThumbnail,
   };
 }

@@ -153,6 +153,7 @@ let undo: (() => void) | undefined;
 let redo: (() => void) | undefined;
 let resetPaint: (() => void) | undefined;
 let refreshScene: (() => void) | undefined;
+let createThumbnail: (() => string | null) | undefined;
 
 let lineCtx: CanvasRenderingContext2D | null = null;
 let resizeObserver: ResizeObserver | null = null;
@@ -237,7 +238,17 @@ const changeCharacterFromButton = (): void => {
   });
 };
 
-defineExpose({ changeRandomCharacter: changeCharacterFromButton });
+// --- 現在のぬり絵のサムネイル取得 --------------------
+const getCurrentThumbnail = (): string | null => {
+  if (!canvasReady.value || isPainting?.value) return null;
+
+  return createThumbnail?.() ?? null;
+};
+
+defineExpose({
+  changeRandomCharacter: changeCharacterFromButton,
+  getCurrentThumbnail,
+});
 
 // --- 画像出力（ダウンロード） -----------------------
 const saveImage = (): void => {
@@ -350,6 +361,7 @@ onMounted(() => {
   resetPaint = painter.resetPaint;
   refreshScene = painter.refreshScene;
   prepareDocument = painter.prepareDocument;
+  createThumbnail = painter.createThumbnail;
 
   const { handleTouchStart, handleTouchMove, handleTouchEnd } =
     useTouchGestures({
