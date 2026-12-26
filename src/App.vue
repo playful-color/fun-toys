@@ -9,7 +9,7 @@
     <div class="flex-center" v-if="!isLoading && route.path === '/'">
       <!-- トップページだけ再生ボタン表示 -->
       <button class="loading_btn btn" @click="loadingPlayback">
-        もういちどたいけんする
+        もういちどあそぶ
       </button>
       <!-- about に遷移するボタン -->
       <router-link to="/about" class="about_btn btn">

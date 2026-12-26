@@ -6,11 +6,7 @@
     <div class="message_block">
       <div ref="messageEl" class="message" :class="{ show: messageVisible }">
         <p>うごくと、たのしい</p>
-        <p>
-          そんな体験を作りたくて、<br
-            class="sp"
-          />このサイトは「遊べるUI」<br />をテーマにしています。
-        </p>
+        <p>なにが おこるか わくわくするね</p>
         <p>いっぱい さわって あそんでね</p>
       </div>
     </div>

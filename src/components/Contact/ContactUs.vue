@@ -1,8 +1,16 @@
 <template>
   <div class="contactus">
-    <h2>お問い合わせ</h2>
+    <h2>おうちの方へ</h2>
     <p class="txt">
-      制作のご相談・ご質問・ご感想など<br />お気軽にお問い合わせください。
+      fun-toysで遊んでいただき、<br class="sp" />ありがとうございます。
+    </p>
+    <p class="txt">
+      お子さまが楽しく遊べるよう、<br
+        class="sp"
+      />日々機能の追加や改善を行っています。
+    </p>
+    <p class="txt">
+      ご感想やご要望、不具合のご報告など、<br />お気軽にお寄せください。
     </p>
     <dl class="dl_form">
       <!-- 名前 -->
@@ -273,6 +281,9 @@ const nextStep = async () => {
   }
   .txt {
     @include form-txt;
+    + .txt {
+      margin-top: 10px;
+    }
   }
   dl.dl_form {
     width: 100%;
