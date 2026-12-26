@@ -25,6 +25,7 @@ header {
   justify-content: space-between;
 
   h1 {
+    width: 220px;
     margin: 14px 0;
   }
   nav ul {
