@@ -14,7 +14,7 @@ export const useNavigationStore = defineStore('navigation', {
   state: (): NavigationState => ({
     items: [
       { name: 'ぬりえ', path: '/' },
-      { name: 'ぼーるあそび', path: '/about' },
+      { name: 'ぼーるあそび', path: '/ball-play' },
       { name: 'おうちのかたへ', path: '/contact' },
     ],
   }),

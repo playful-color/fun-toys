@@ -1,5 +1,5 @@
 import { ref, onBeforeUnmount, type Ref } from 'vue';
-import eraserCursor from '@/assets/images/home/eraser-cursor.png';
+import eraserCursor from '@/assets/images/painter/eraser-cursor.png';
 
 type UseEraserOptions = {
   canvasRef: Ref<HTMLCanvasElement | null>;

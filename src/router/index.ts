@@ -4,14 +4,15 @@ import {
   type RouteRecordRaw,
 } from 'vue-router';
 
-import Home from '@/pages/Home.vue';
-import About from '@/pages/About.vue';
+import Painter from '@/pages/Painter.vue';
+import BallPlay from '@/pages/BallPlay.vue';
 import Contact from '@/pages/Contact.vue';
 
 // ルート定義
 const routes: RouteRecordRaw[] = [
-  { path: '/', component: Home },
-  { path: '/about', component: About },
+  { path: '/', component: Painter },
+  { path: '/ball-play', component: BallPlay },
+  { path: '/about', redirect: '/ball-play' },
   { path: '/contact', component: Contact },
 ];
 

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createApp, h, nextTick, ref } from 'vue';
 import { createPinia, setActivePinia } from 'pinia';
-import { usePainter } from '@/composables/home/usePainter';
+import { usePainter } from '@/composables/painter/usePainter';
 import { usePainterStore } from '@/stores/usePainterStore';
 import { useSparkEffect } from '@/effects/useSparkEffect';
 import { queuePainterSave } from '@/utils/painterPersistence';

@@ -29,10 +29,10 @@ import type {
 } from '@/types/painter';
 import { useColorStore } from '@/stores/useColorStore';
 import { usePainterStore } from '@/stores/usePainterStore';
-import { useCoordinate } from '@/composables/home/useCoordinate';
-import { useDrawing } from '@/composables/home/useDrawing';
-import { useRendering } from '@/composables/home/useRendering';
-import { useBucket } from '@/composables/home/useBucket';
+import { useCoordinate } from '@/composables/painter/useCoordinate';
+import { useDrawing } from '@/composables/painter/useDrawing';
+import { useRendering } from '@/composables/painter/useRendering';
+import { useBucket } from '@/composables/painter/useBucket';
 
 /** 総合制御レイヤー（usePainter）への入力：ブラシ設定、キャンバス状態、各種操作モードの同期パラメータ */
 export interface UsePainterOptions {

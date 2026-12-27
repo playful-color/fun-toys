@@ -56,7 +56,7 @@ test.describe('ボール遊びの基本操作', () => {
     });
 
     // ボール遊び画面にアクセス
-    await page.goto('./#/about');
+    await page.goto('./#/ball-play');
 
     const canvas = page.locator('.stage-canvas');
 

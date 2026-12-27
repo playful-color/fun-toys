@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ref } from 'vue';
-import { useTouchGestures } from '@/composables/home/useTouchGestures';
+import { useTouchGestures } from '@/composables/painter/useTouchGestures';
 
 describe('スマホのタッチ・ピンチ操作', () => {
   // テスト用のCanvasと操作状態を生成する

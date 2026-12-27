@@ -11,8 +11,8 @@
       <button class="loading_btn btn" @click="loadingPlayback">
         もういちどあそぶ
       </button>
-      <!-- about に遷移するボタン -->
-      <router-link to="/about" class="about_btn btn">
+      <!-- ball-play に遷移するボタン -->
+      <router-link to="/ball-play" class="ball-play_btn btn">
         ボールであそぶ
       </router-link>
     </div>

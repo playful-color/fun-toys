@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { createApp, defineComponent, h, nextTick } from 'vue';
-import About from '@/pages/About.vue';
+import BallPlay from '@/pages/BallPlay.vue';
 import { BASE_FRAME_TIME } from '@/config/balls';
 import miSoundSrc from '@/assets/sounds/mi.mp3';
 import ponSoundSrc from '@/assets/sounds/pon.mp3';
@@ -63,8 +63,8 @@ describe('ボール遊びの結合テスト', () => {
 
     document.body.appendChild(host);
 
-    // 実際のAbout.vueを使用
-    const app = createApp(About);
+    // 実際のBallPlay.vueを使用
+    const app = createApp(BallPlay);
 
     // 画面遷移用のRouterLinkを代替コンポーネントに置き換え
     app.component(

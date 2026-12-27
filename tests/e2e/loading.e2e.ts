@@ -74,7 +74,7 @@ test.describe('ローディング演出', () => {
     // ローディング完了後に操作ボタンが表示される
     await expect(page.locator('.loading_btn')).toBeVisible();
 
-    await expect(page.locator('.about_btn')).toBeVisible();
+    await expect(page.locator('.ball-play_btn')).toBeVisible();
   });
 
   // ==================================================
@@ -111,10 +111,10 @@ test.describe('ローディング演出', () => {
       localStorage.removeItem('loadingPlayed');
     });
 
-    await page.goto('./#/about');
+    await page.goto('./#/ball-play');
 
     // ボール遊び画面へ遷移したことを確認する
-    await expect(page).toHaveURL(/\/fun-toys\/#\/about$/);
+    await expect(page).toHaveURL(/\/fun-toys\/#\/ball-play$/);
 
     // ボール遊びのCanvasが表示されていること
     await expect(page.locator('.stage-canvas')).toBeVisible();

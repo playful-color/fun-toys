@@ -21,7 +21,7 @@ import { useCanvasSetup } from '@/composables/loading/useCanvasSetup';
 import { useSvgDraw } from '@/composables/loading/useSvgDraw';
 import { useEraser } from '@/composables/loading/useEraser';
 
-import crayonBg from '@/assets/images/home/crayon-bg.jpg';
+import crayonBg from '@/assets/images/painter/crayon-bg.jpg';
 // ==================================================
 // メッセージ表示設定
 // ==================================================

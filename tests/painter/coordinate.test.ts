@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ref } from 'vue';
-import { useCoordinate } from '@/composables/home/useCoordinate';
+import { useCoordinate } from '@/composables/painter/useCoordinate';
 
 describe('Canvasの座標変換', () => {
   // テスト用のCanvasと表示状態を生成する

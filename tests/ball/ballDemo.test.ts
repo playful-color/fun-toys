@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { ref } from 'vue';
-import { useDemo } from '@/composables/about/useDemo';
+import { useDemo } from '@/composables/ballPlay/useDemo';
 import type { Ball } from '@/types/ballPlay';
 
 describe('デモ演出の管理処理', () => {

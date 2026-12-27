@@ -69,12 +69,12 @@ import type {
   BrushType,
   PaintingScene,
 } from '@/types/painter';
-import { useBrushCursor } from '@/composables/home/useBrushCursor';
-import { usePainter } from '@/composables/home/usePainter';
-import { useCanvas } from '@/composables/home/useCanvas';
-import { useCharacterRenderer } from '@/composables/home/useCharacterRenderer';
-import { useCharacterImage } from '@/composables/home/useCharacterImage';
-import { useTouchGestures } from '@/composables/home/useTouchGestures';
+import { useBrushCursor } from '@/composables/painter/useBrushCursor';
+import { usePainter } from '@/composables/painter/usePainter';
+import { useCanvas } from '@/composables/painter/useCanvas';
+import { useCharacterRenderer } from '@/composables/painter/useCharacterRenderer';
+import { useCharacterImage } from '@/composables/painter/useCharacterImage';
+import { useTouchGestures } from '@/composables/painter/useTouchGestures';
 import { useSparkEffect } from '@/effects/useSparkEffect';
 
 /** 親コンポーネントや共通Storeから受け取るペインターの各種属性パラメータ */
