@@ -176,7 +176,7 @@
 
 import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue';
 import type { BrushType } from '@/types/painter';
-import ColorPicker from '/src/components/Home/ColorPicker.vue';
+import ColorPicker from '/src/components/Painter/ColorPicker.vue';
 import { useColorStore } from '@/stores/useColorStore';
 import { usePainterStore } from '@/stores/usePainterStore';
 import { storeToRefs } from 'pinia';

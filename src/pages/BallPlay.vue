@@ -43,15 +43,15 @@
  */
 
 import { ref, onMounted, onBeforeUnmount } from 'vue';
-import { useSound } from '@/composables/about/useSound';
-import { useDemo } from '@/composables/about/useDemo';
-import { useBalls } from '@/composables/about/useBalls';
-import { useCanvas } from '@/composables/about/useCanvas';
-import { usePointer } from '@/composables/about/usePointer';
+import { useSound } from '@/composables/ballPlay/useSound';
+import { useDemo } from '@/composables/ballPlay/useDemo';
+import { useBalls } from '@/composables/ballPlay/useBalls';
+import { useCanvas } from '@/composables/ballPlay/useCanvas';
+import { usePointer } from '@/composables/ballPlay/usePointer';
 import type { Ball } from '@/types/ballPlay';
 import { BASE_FRAME_TIME } from '@/config/balls';
-import off from '@/assets/images/about/off.png';
-import on from '@/assets/images/about/on.png';
+import off from '@/assets/images/ballPlay/off.png';
+import on from '@/assets/images/ballPlay/on.png';
 
 // ==================================================
 // リアクティブデータの定義

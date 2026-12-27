@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { createApp, defineComponent, h, ref } from 'vue';
-import { usePointer } from '@/composables/about/usePointer';
+import { usePointer } from '@/composables/ballPlay/usePointer';
 
 describe('ポインター操作の管理処理', () => {
   // テスト用コンポーネントの破棄処理を保持

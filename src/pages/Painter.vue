@@ -56,10 +56,10 @@
 
 import { ref, computed } from 'vue';
 import type { Character, BrushType } from '@/types/painter';
-import CanvasManager from '@/components/Home/CanvasManager.vue';
-import Toolbar from '@/components/Home/Toolbar.vue';
+import CanvasManager from '@/components/Painter/CanvasManager.vue';
+import Toolbar from '@/components/Painter/Toolbar.vue';
 import { useColorStore } from '@/stores/useColorStore';
-import CharacterSwitchDialog from '@/components/Home/CharacterSwitchDialog.vue';
+import CharacterSwitchDialog from '@/components/Painter/CharacterSwitchDialog.vue';
 
 // ==================================================
 // ストア

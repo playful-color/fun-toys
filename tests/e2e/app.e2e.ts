@@ -38,7 +38,7 @@ test.describe('アプリの基本動作', () => {
     await ballLink.click();
 
     // 遷移先のURLを確認
-    await expect(page).toHaveURL(/\/fun-toys\/#\/about$/);
+    await expect(page).toHaveURL(/\/fun-toys\/#\/ball-play$/);
 
     // ボール遊びのCanvasが表示されていること
     await expect(page.locator('.stage-canvas')).toBeVisible();

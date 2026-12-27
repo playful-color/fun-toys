@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { useSound } from '@/composables/about/useSound';
+import { useSound } from '@/composables/ballPlay/useSound';
 import doSoundSrc from '@/assets/sounds/do.mp3';
 import reSoundSrc from '@/assets/sounds/re.mp3';
 import miSoundSrc from '@/assets/sounds/mi.mp3';

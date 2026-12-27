@@ -17,7 +17,7 @@
 import { ref, watch, computed, Ref } from 'vue';
 import type { Color, Point } from '@/types/painter';
 import type { CSSProperties } from 'vue';
-import type { CanvasDisplayLayout } from '@/composables/home/useCanvas';
+import type { CanvasDisplayLayout } from '@/composables/painter/useCanvas';
 
 type Position = Point;
 

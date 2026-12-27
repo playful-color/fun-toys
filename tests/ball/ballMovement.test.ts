@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { ref } from 'vue';
-import { useBalls } from '@/composables/about/useBalls';
+import { useBalls } from '@/composables/ballPlay/useBalls';
 import type { Ball } from '@/types/ballPlay';
 
 describe('ボールの移動・反射処理', () => {

@@ -11,10 +11,9 @@ https://playful-color.github.io/fun-toys/#/
 
 ## Screenshots
 
-| ぬり絵 | ボール遊び |
-| --- | --- |
+| ぬり絵                              | ボール遊び                           |
+| ----------------------------------- | ------------------------------------ |
 | ![ぬり絵](docs/images/painter.webp) | ![ボール遊び](docs/images/ball.webp) |
-
 
 ## 開発背景・目的
 
@@ -26,13 +25,13 @@ https://playful-color.github.io/fun-toys/#/
 
 ## 主な機能
 
-| 機能 | 内容 |
-| --- | --- |
-| ぬり絵 | ペン、マーカー、消しゴム、バケツ塗り、色・ブラシサイズの変更 |
-| 画面操作 | ピンチによる拡大・縮小、パン操作 |
-| 描画履歴 | Undo / Redo、描画内容の保存・復元 |
-| ボール遊び | タップによるボールの生成・消去、フリックによるボールの発射、マルチタッチ操作、音や動きによるフィードバック |
-| ローディング演出 | 手書き文字の描画、手動・自動消去、演出の再体験 |
+| 機能             | 内容                                                                                                       |
+| ---------------- | ---------------------------------------------------------------------------------------------------------- |
+| ぬり絵           | ペン、マーカー、消しゴム、バケツ塗り、色・ブラシサイズの変更                                               |
+| 画面操作         | ピンチによる拡大・縮小、パン操作                                                                           |
+| 描画履歴         | Undo / Redo、描画内容の保存・復元                                                                          |
+| ボール遊び       | タップによるボールの生成・消去、フリックによるボールの発射、マルチタッチ操作、音や動きによるフィードバック |
+| ローディング演出 | 手書き文字の描画、手動・自動消去、演出の再体験                                                             |
 
 ## UI / UX設計
 
@@ -58,43 +57,43 @@ https://playful-color.github.io/fun-toys/#/
 
 ## 技術スタック
 
-| 分類 | 使用技術 |
-| --- | --- |
-| フロントエンド | Vue 3（Composition API）、TypeScript、Vue Router |
-| 状態管理 | Pinia |
-| 描画・アニメーション | Canvas API、SVG、requestAnimationFrame |
-| データ永続化 | IndexedDB、localStorage |
-| スタイリング | SCSS |
-| 開発・ビルド | Vite |
-| テスト | Vitest、Vitest Browser Mode、Playwright |
-| CI・公開 | GitHub Actions、GitHub Pages |
+| 分類                 | 使用技術                                         |
+| -------------------- | ------------------------------------------------ |
+| フロントエンド       | Vue 3（Composition API）、TypeScript、Vue Router |
+| 状態管理             | Pinia                                            |
+| 描画・アニメーション | Canvas API、SVG、requestAnimationFrame           |
+| データ永続化         | IndexedDB、localStorage                          |
+| スタイリング         | SCSS                                             |
+| 開発・ビルド         | Vite                                             |
+| テスト               | Vitest、Vitest Browser Mode、Playwright          |
+| CI・公開             | GitHub Actions、GitHub Pages                     |
 
 ## アーキテクチャ・設計意図
 
 UI・描画・入力制御・状態管理・永続化を役割ごとに分離し、機能追加や修正時の影響範囲を抑えられる構成を目指しています。
 
-### ぬり絵（Home）
+### ぬり絵（Painter）
 
-| コンポーネント / モジュール | 責務 |
-| --- | --- |
-| `Home.vue` | UIの統括、CanvasManagerとの連携 |
-| `CanvasManager.vue` | Canvas・キャラクター・入力操作の統括 |
-| `usePainter.ts` | 描画関連Composableの統合、Undo / Redo |
-| `useDrawing.ts` | 描画操作の開始・更新・終了 |
-| `useRendering.ts` | 再描画、描画キャッシュ、履歴の圧縮 |
-| `useCoordinate.ts` | 表示座標と描画座標の変換 |
-| `useBucket.ts` / `bucketRegions.ts` | 塗りつぶし領域の判定・描画 |
-| `useTouchGestures.ts` | タッチ操作、ピンチ、パン、タップ判定 |
-| `useBrushCursor.ts` | ブラシカーソルの制御 |
-| `usePainterStore` | 描画履歴・Undo / Redo・保存状態の管理 |
-| `painterPersistence.ts` | IndexedDBへの保存・復元、旧データの移行 |
+| コンポーネント / モジュール         | 責務                                    |
+| ----------------------------------- | --------------------------------------- |
+| `Painter.vue`                       | UIの統括、CanvasManagerとの連携         |
+| `CanvasManager.vue`                 | Canvas・キャラクター・入力操作の統括    |
+| `usePainter.ts`                     | 描画関連Composableの統合、Undo / Redo   |
+| `useDrawing.ts`                     | 描画操作の開始・更新・終了              |
+| `useRendering.ts`                   | 再描画、描画キャッシュ、履歴の圧縮      |
+| `useCoordinate.ts`                  | 表示座標と描画座標の変換                |
+| `useBucket.ts` / `bucketRegions.ts` | 塗りつぶし領域の判定・描画              |
+| `useTouchGestures.ts`               | タッチ操作、ピンチ、パン、タップ判定    |
+| `useBrushCursor.ts`                 | ブラシカーソルの制御                    |
+| `usePainterStore`                   | 描画履歴・Undo / Redo・保存状態の管理   |
+| `painterPersistence.ts`             | IndexedDBへの保存・復元、旧データの移行 |
 
 描画処理をUIから切り離し、描画操作と再描画で共通の描画処理を利用しています。
 また、描画操作をブラシとバケツ塗りのUnion型として管理することで、異なる操作を共通の履歴として扱えるようにしています。
 
-### ボール遊び（About）
+### ボール遊び（BallPlay）
 
-- `About.vue`：各Composableの統合、ゲームループの管理
+- `BallPlay.vue`：各Composableの統合、ゲームループの管理
 - `useBalls`：ボールの生成・移動・反射・衝突判定、エフェクト管理
 - `usePointer`：マウス・タッチ入力制御、タップ・フリック・マルチタッチ対応
 - `useDemo`：デモボールの移動、メッセージ表示、導入演出の管理
@@ -123,14 +122,14 @@ Canvasの初期化、文字描画、消去処理を役割ごとに分離して�
 │   └── Common/
 │       └── Loading.vue
 ├── composables/
-│   ├── home/
+│   ├── painter/
 │   │   ├── usePainter.ts
 │   │   ├── useDrawing.ts
 │   │   ├── useRendering.ts
 │   │   ├── useCoordinate.ts
 │   │   ├── useBucket.ts
 │   │   └── useTouchGestures.ts
-│   ├── about/
+│   ├── ballPlay/
 │   │   ├── useBalls.ts
 │   │   ├── usePointer.ts
 │   │   ├── useDemo.ts
@@ -230,11 +229,11 @@ tests/
 
 機能の性質に応じて、単体テスト・ブラウザテスト・E2Eテストを使い分けています。
 
-| テスト種別 | 主な検証内容 |
-| --- | --- |
-| 単体テスト（Vitest） | 描画ロジック、状態管理、データ処理 |
+| テスト種別                            | 主な検証内容                                                                 |
+| ------------------------------------- | ---------------------------------------------------------------------------- |
+| 単体テスト（Vitest）                  | 描画ロジック、状態管理、データ処理                                           |
 | ブラウザテスト（Vitest Browser Mode） | 実際のCanvas描画、タッチ操作、イベント・タイマー管理、コンポーネント間の連携 |
-| E2Eテスト（Playwright） | アプリ起動、ページ遷移、ぬり絵・ボール遊び、ローディング演出 |
+| E2Eテスト（Playwright）               | アプリ起動、ページ遷移、ぬり絵・ボール遊び、ローディング演出                 |
 
 現在、単体テスト183件、ブラウザテスト80件、E2Eテスト12件の合計275件の自動テストを実装し、すべてのテストが成功することを確認しています。
 
