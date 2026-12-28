@@ -19,7 +19,7 @@
         v-for="(c, i) in colorStore.recentColors"
         :key="i"
         class="swatch"
-        :style="{ backgroundColor: rgbaString(c) }"
+        :style="{ backgroundColor: rgbaToString(c) }"
         @click="selectRecent(c)"
       ></div>
     </div>
@@ -30,7 +30,7 @@
         v-for="c in presetColors"
         :key="c.hex"
         class="swatch"
-        :style="{ backgroundColor: rgbaString(c.rgb) }"
+        :style="{ backgroundColor: rgbaToString(c.rgb) }"
         @click="selectPreset(c)"
       ></div>
     </div>
@@ -52,10 +52,10 @@
  *
  * TODO:
  * - ChromePicker形式のカラーピッカーへの変更。
- * - HEXとRGBAの相互変換処理を共通ユーティリティへ切り出す。
  */
 
 import { ref, computed } from 'vue';
+import { rgbaToHex, hexToRgba, rgbaToString } from '@/utils/colorUtils';
 import type { Color } from '@/types/painter';
 import { useColorStore } from '@/stores/useColorStore';
 
@@ -91,8 +91,7 @@ const rgba = computed<Color>({
 
 const hex = computed<string>(() => {
   // WHY: 標準のカラーパレット（input型）に色情報を正しく表示させるため、RGBAのRGB値を16進数文字列（#ffffff形式）へ変換する必要があるため
-  const { r, g, b } = colorStore.selectedColor;
-  return '#' + [r, g, b].map((v) => v.toString(16).padStart(2, '0')).join('');
+  return rgbaToHex(colorStore.selectedColor);
 });
 
 const alpha = computed<number>({
@@ -112,16 +111,11 @@ const onInput = (e: Event): void => {
   const h = target.value;
 
   // WHY: input[type=color] から発火した16進数カラー（例: #ff0000）を、Canvas描画エンジンが理解できる10進数のr, g, b（0〜255）へと復元・変換するため
-  const r = parseInt(h.slice(1, 3), 16);
-  const g = parseInt(h.slice(3, 5), 16);
-  const b = parseInt(h.slice(5, 7), 16);
+  const color = hexToRgba(h, colorStore.selectedColor.a);
 
-  colorStore.setSelectedColor({
-    ...colorStore.selectedColor,
-    r,
-    g,
-    b,
-  });
+  if (!color) return;
+
+  colorStore.setSelectedColor(color);
 };
 
 const selectPreset = (c: PresetColor): void => {
@@ -131,11 +125,6 @@ const selectPreset = (c: PresetColor): void => {
 const selectRecent = (c: Color): void => {
   // WHY: 過去履歴から色を再選択した際、透明度の設定値（a）も含めて完全なクローン状態で色状態を復元・同期させるため
   colorStore.setSelectedColor({ ...c });
-};
-
-const rgbaString = (c: Color): string => {
-  // WHY: HTMLのDOM要素（パレットの背景色など）のインラインCSS（style）として直接利用できる、rgba()形式の文字列を生成するため
-  return `rgba(${c.r},${c.g},${c.b},${c.a})`;
 };
 </script>
 

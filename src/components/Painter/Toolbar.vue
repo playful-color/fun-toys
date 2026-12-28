@@ -90,7 +90,7 @@
           class="size-indicator"
           :style="{
             fontSize: Math.max(12, localBrushSize * 0.2) + 'px',
-            backgroundColor: `rgba(${selectedColor.r}, ${selectedColor.g}, ${selectedColor.b}, ${selectedColor.a})`,
+            backgroundColor: rgbaToString(selectedColor),
             color: '#fff',
             textAlign: 'center',
             borderRadius: '50%',
@@ -178,6 +178,7 @@ import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue';
 import type { BrushType } from '@/types/painter';
 import ColorPicker from '/src/components/Painter/ColorPicker.vue';
 import { useColorStore } from '@/stores/useColorStore';
+import { rgbaToString } from '@/utils/colorUtils';
 import { usePainterStore } from '@/stores/usePainterStore';
 import { storeToRefs } from 'pinia';
 
@@ -214,8 +215,7 @@ const brushIcon = computed(() =>
 );
 
 const brushIconColor = computed(() => {
-  const c = colorStore.selectedColor;
-  return `rgba(${c.r}, ${c.g}, ${c.b}, ${c.a})`;
+  return rgbaToString(colorStore.selectedColor);
 });
 
 // --- カラーピッカー制御 -----------------------------

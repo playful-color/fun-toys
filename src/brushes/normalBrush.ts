@@ -10,6 +10,7 @@
  */
 
 import type { BrushAction } from '@/types/painter';
+import { rgbaToString } from '@/utils/colorUtils';
 
 export function drawNormalBrush(
   ctx: CanvasRenderingContext2D,
@@ -23,7 +24,7 @@ export function drawNormalBrush(
     ? 'destination-out'
     : 'source-over';
   ctx.globalAlpha = 1;
-  ctx.fillStyle = `rgba(${c.r},${c.g},${c.b},${c.a})`;
+  ctx.fillStyle = rgbaToString(c);
 
   for (const p of action.points) {
     ctx.beginPath();

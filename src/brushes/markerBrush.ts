@@ -11,6 +11,7 @@
  */
 
 import type { BrushAction } from '@/types/painter';
+import { rgbaToString } from '@/utils/colorUtils';
 
 export function drawMarkerBrush(
   ctx: CanvasRenderingContext2D,
@@ -24,7 +25,7 @@ export function drawMarkerBrush(
 
   ctx.globalCompositeOperation = 'source-over';
 
-  ctx.strokeStyle = `rgba(${color.r},${color.g},${color.b},0.25)`;
+  ctx.strokeStyle = rgbaToString({ ...color, a: 0.25 });
   ctx.lineWidth = action.size * 1.2;
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';

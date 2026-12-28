@@ -15,6 +15,7 @@
  */
 
 import type { Color } from '@/types/painter';
+import { rgbaToString } from '@/utils/colorUtils';
 
 /** パーティクルエフェクト1個分の物理状態・演出属性を表すモデル */
 interface Spark {
@@ -79,7 +80,7 @@ export function useSparkEffect() {
       else drawHeart(ctx, size);
 
       const alpha = Math.pow(s.life, 1.5);
-      ctx.fillStyle = `rgba(${s.color.r},${s.color.g},${s.color.b},${alpha})`;
+      ctx.fillStyle = rgbaToString({ ...s.color, a: alpha });
       ctx.fill();
 
       ctx.restore();
