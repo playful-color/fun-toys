@@ -10,6 +10,7 @@
  * - マーカーブラシの描画時にスパークエフェクトを生成する。
  * - スパークは描画履歴に含めず、寿命に応じて消滅させる。
  * - リセット・コンポーネント破棄時にアニメーションを停止する。
+ * - 新規の通常ブラシには描画方式のバージョンを記録し、旧保存データとの互換性を維持する。
  *
  * TODO:
  * - 未確定ストロークの差分描画による負荷軽減。
@@ -206,6 +207,11 @@ export function useDrawing({
         : { ...colorStore.selectedColor },
       brushType: brushType.value,
     };
+
+    // 新規の通常ブラシのみ新しい描画方式を使用する
+    if (!isEraser.value && brushType.value === 'normal') {
+      currentAction.value.renderVersion = 2;
+    }
   }
 
   // --- 描画ループ ------------------------------------

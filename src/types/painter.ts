@@ -51,6 +51,10 @@ export interface BrushAction {
   size: number;
   isEraser: boolean;
   brushType: BrushType;
+
+  // 描画方式のバージョン（未指定は旧描画方式）
+  renderVersion?: 1 | 2;
+
   startColor?: Color; // NOTE: グラデーションや補助機能を見据えた将来的な拡張枠（現状未使用）
 }
 

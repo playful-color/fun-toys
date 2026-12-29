@@ -117,4 +117,49 @@ describe('描画データの保存・復元', () => {
     // 移行完了後は旧データを削除
     expect(localStorage.getItem('painterActions')).toBeNull();
   });
+
+  it('新旧のブラシ描画を混在した状態で保存・復元できる', async () => {
+    const { queuePainterSave, loadPainter } =
+      await import('@/utils/painterPersistence');
+
+    const state: SavedPainter = {
+      ...createState(),
+      actions: [
+        {
+          type: 'brush',
+          points: [
+            { x: 10, y: 10 },
+            { x: 20, y: 20 },
+          ],
+          color: { r: 255, g: 0, b: 0, a: 0.5 },
+          size: 20,
+          isEraser: false,
+          brushType: 'normal',
+        },
+        {
+          type: 'brush',
+          points: [
+            { x: 30, y: 30 },
+            { x: 40, y: 40 },
+          ],
+          color: { r: 0, g: 0, b: 255, a: 0.5 },
+          size: 20,
+          isEraser: false,
+          brushType: 'normal',
+          renderVersion: 2,
+        },
+      ],
+      actionIndex: 1,
+    };
+
+    queuePainterSave(state);
+
+    await loadPainter();
+
+    vi.resetModules();
+
+    const persistence = await import('@/utils/painterPersistence');
+
+    expect(await persistence.loadPainter()).toEqual(state);
+  });
 });

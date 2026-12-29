@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import { usePainterStore } from '@/stores/usePainterStore';
-import type { BucketAction } from '@/types/painter';
+import type { BucketAction, BrushAction } from '@/types/painter';
 
 // IndexedDBへの保存・復元処理をモック化する
 vi.mock('@/utils/painterPersistence', () => ({
@@ -190,5 +190,43 @@ describe('描画履歴の管理', () => {
     expect(store.actionIndex).toBe(100);
     expect(store.actions[0]).toEqual(createAction(0));
     expect(store.getBaseSnapshot()).toBeNull();
+  });
+
+  it('Undo・Redoで新旧のブラシ描画情報が維持される', () => {
+    const store = usePainterStore();
+
+    const legacyAction: BrushAction = {
+      type: 'brush',
+      points: [
+        { x: 10, y: 10 },
+        { x: 20, y: 20 },
+      ],
+      color: { r: 255, g: 0, b: 0, a: 0.5 },
+      size: 20,
+      isEraser: false,
+      brushType: 'normal',
+    };
+
+    const smoothAction: BrushAction = {
+      ...legacyAction,
+      points: [
+        { x: 30, y: 30 },
+        { x: 40, y: 40 },
+      ],
+      renderVersion: 2,
+    };
+
+    store.addAction(legacyAction);
+    store.addAction(smoothAction);
+
+    store.undo();
+
+    expect(store.actionIndex).toBe(0);
+    expect(store.actions).toEqual([legacyAction, smoothAction]);
+
+    store.redo();
+
+    expect(store.actionIndex).toBe(1);
+    expect(store.actions).toEqual([legacyAction, smoothAction]);
   });
 });
