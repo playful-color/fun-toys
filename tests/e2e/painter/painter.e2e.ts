@@ -71,6 +71,13 @@ test.describe('ぬり絵の基本操作', () => {
 
     await brushButton.click();
 
+    // ChromePickerが表示されること
+    const picker = page.getByRole('application', {
+      name: 'Chrome color picker',
+    });
+
+    await expect(picker).toBeVisible();
+
     // ふつうブラシを選択
     await page
       .getByRole('button', {
@@ -80,15 +87,20 @@ test.describe('ぬり絵の基本操作', () => {
       .click();
 
     // カラーピッカーから赤色を選択
-    const colorInput = page.locator('input.color-input');
+    const colorInput = page
+      .getByRole('application', { name: 'Chrome color picker' })
+      .getByRole('textbox', { name: 'hex', exact: true });
 
-    await colorInput.fill('#ff0000');
+    await colorInput.fill('#FF0000');
 
     // 選択した色を確認
-    await expect(colorInput).toHaveValue('#ff0000');
+    await expect(colorInput).toHaveValue('#FF0000');
 
     // カラーピッカーを閉じる
     await brushButton.click();
+
+    // ChromePickerが非表示になること
+    await expect(picker).toBeHidden();
 
     // ==================================================
     // 描画操作
@@ -261,7 +273,10 @@ test.describe('ぬり絵の基本操作', () => {
     await expect(bucketButton).toHaveAttribute('aria-pressed', 'true');
 
     // 赤色を選択
-    await page.locator('input.color-input').fill('#ff0000');
+    await page
+      .getByRole('application', { name: 'Chrome color picker' })
+      .getByRole('textbox', { name: 'hex', exact: true })
+      .fill('#FF0000');
 
     // カラーピッカーを閉じる
     await bucketButton.click();

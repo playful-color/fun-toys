@@ -1,17 +1,10 @@
 <template>
   <div class="color-picker-with-alpha picker-container">
-    <!-- 透過（α）スライダー -->
-    <input
-      type="range"
-      min="0"
-      max="1"
-      step="0.01"
-      v-model.number="alpha"
-      class="alpha-slider"
+    <!-- 色選択・不透明度調整 -->
+    <Chrome
+      :model-value="colorStore.selectedColor"
+      @update:model-value="onChromeChange"
     />
-
-    <!-- 色選択 -->
-    <input type="color" :value="hex" @input="onInput" class="color-input" />
 
     <!-- 最近使った色 -->
     <div class="recent-color" v-if="colorStore.recentColors.length">
@@ -45,19 +38,17 @@
  *
  * NOTE:
  * - 選択色はuseColorStoreと同期する。
- * - カラー入力に合わせてHEXとRGBAの相互変換を行う。
+ * - ChromePickerとStoreの色情報をRGBA形式で同期する。
  * - 不透明度の調整時はRGB値を維持する。
  * - 最近使用した色の再選択時は不透明度も復元する。
  * - カラー履歴への登録は描画操作側で行う。
- *
- * TODO:
- * - ChromePicker形式のカラーピッカーへの変更。
  */
 
-import { ref, computed } from 'vue';
-import { rgbaToHex, hexToRgba, rgbaToString } from '@/utils/colorUtils';
+import { ref } from 'vue';
+import { Chrome } from '@ckpack/vue-color';
 import type { Color } from '@/types/painter';
 import { useColorStore } from '@/stores/useColorStore';
+import { rgbaToString } from '@/utils/colorUtils';
 
 /** パレットに並べるプリセットボタン用のデータ構造 */
 interface PresetColor {
@@ -83,39 +74,23 @@ const presetColors = ref<PresetColor[]>([
   { hex: '#000000', rgb: { r: 0, g: 0, b: 0, a: 1 } },
 ]);
 
-// --- Store状態同期・リアクティブデータ --------------
-const rgba = computed<Color>({
-  get: () => ({ ...colorStore.selectedColor }),
-  set: (val) => colorStore.setSelectedColor(val),
-});
+// --- chromepicker --------------
+const onChromeChange = (color: {
+  rgba: {
+    r: string | number;
+    g: string | number;
+    b: string | number;
+    a: number;
+  };
+}): void => {
+  const { r, g, b, a } = color.rgba;
 
-const hex = computed<string>(() => {
-  // WHY: 標準のカラーパレット（input型）に色情報を正しく表示させるため、RGBAのRGB値を16進数文字列（#ffffff形式）へ変換する必要があるため
-  return rgbaToHex(colorStore.selectedColor);
-});
-
-const alpha = computed<number>({
-  get: () => colorStore.selectedColor.a,
-  set: (val) => {
-    // WHY: カラーパレットの不透明度スライダー（0.0〜1.0）の動きを、既存のRGB値を破壊せずにAlpha値だけをピンポイントでStoreへ同期させるため
-    colorStore.setSelectedColor({
-      ...colorStore.selectedColor,
-      a: val,
-    });
-  },
-});
-
-// --- パレット操作・カラー入力 API -------------------
-const onInput = (e: Event): void => {
-  const target = e.target as HTMLInputElement;
-  const h = target.value;
-
-  // WHY: input[type=color] から発火した16進数カラー（例: #ff0000）を、Canvas描画エンジンが理解できる10進数のr, g, b（0〜255）へと復元・変換するため
-  const color = hexToRgba(h, colorStore.selectedColor.a);
-
-  if (!color) return;
-
-  colorStore.setSelectedColor(color);
+  colorStore.setSelectedColor({
+    r: Number(r),
+    g: Number(g),
+    b: Number(b),
+    a,
+  });
 };
 
 const selectPreset = (c: PresetColor): void => {
@@ -136,24 +111,9 @@ const selectRecent = (c: Color): void => {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  .color-input {
+
+  :deep(.vc-chrome) {
     width: 100%;
-    height: 30px;
-    border: none;
-    cursor: pointer;
-    margin-bottom: 8px;
-  }
-  .alpha-slider {
-    width: 100%;
-    height: 15px;
-    border-radius: 8px;
-    background: linear-gradient(
-      to right,
-      rgba(255, 0, 255, 0),
-      rgba(255, 0, 255, 1)
-    );
-    outline: none;
-    cursor: pointer;
   }
 }
 

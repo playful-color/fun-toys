@@ -35,9 +35,7 @@ test.describe('スマホでのぬり絵操作', () => {
     await expect(page.locator('.size-control')).toBeVisible();
 
     // PC用のブラシ・消しゴムの太さスライダーが存在しないこと
-    await expect(
-      page.locator('.toolbar input[type="range"]:not(.alpha-slider)')
-    ).toHaveCount(0);
+    await expect(page.locator('.toolbar input[type="range"]')).toHaveCount(0);
 
     // スマホ用の線画が選択されていること
     await expect
@@ -173,5 +171,57 @@ test.describe('スマホでのぬり絵操作', () => {
 
     // 初期設定のピンク色で塗りつぶされること
     await expect.poll(getPixel).toEqual([242, 165, 160, 255]);
+  });
+
+  test('スマホでChromePickerをタップして色を選択できる', async ({ page }) => {
+    // 初回ローディング演出を省略
+    await page.addInitScript(() => {
+      localStorage.setItem('loadingPlayed', 'true');
+    });
+
+    await page.goto('./#/');
+
+    await expect(page.locator('canvas.paint')).toBeVisible();
+
+    const bucketButton = page.getByRole('button', {
+      name: 'バケツ',
+      exact: true,
+    });
+
+    const picker = page.getByRole('application', {
+      name: 'Chrome color picker',
+    });
+
+    // カラーピッカーを開く
+    await bucketButton.tap();
+
+    await expect(picker).toBeVisible();
+
+    const hexInput = picker.getByRole('textbox', {
+      name: 'hex',
+      exact: true,
+    });
+
+    // 初期色を確認する
+    await expect(hexInput).toHaveValue('#F2A5A0');
+
+    // 色選択エリアを指でタップする
+    await picker.locator('.vc-saturation').tap();
+
+    // 選択色が変更されること
+    await expect(hexInput).not.toHaveValue('#F2A5A0');
+
+    const selectedColor = await hexInput.inputValue();
+
+    // カラーピッカーを閉じる
+    await bucketButton.tap();
+
+    await expect(picker).toBeHidden();
+
+    // 再度開いても選択色が維持されること
+    await bucketButton.tap();
+
+    await expect(picker).toBeVisible();
+    await expect(hexInput).toHaveValue(selectedColor);
   });
 });
