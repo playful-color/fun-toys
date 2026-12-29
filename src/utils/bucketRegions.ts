@@ -9,6 +9,7 @@
  * - 半透明の境界を補完し、線画と塗りの間に隙間が生じるのを抑える。
  * - 塗りレイヤーの色は境界判定に使用しない。
  * - 描画履歴やUIの状態管理から独立した処理とする。
+ * - Canvasの端につながる領域を線画の外側として識別する。
  */
 
 import type { Color, Point } from '@/types/painter';
@@ -62,6 +63,7 @@ export function createBucketRegions(line: PixelBuffer, alphaThreshold = 64) {
   }
   const queue = new Int32Array(count);
   const bounds: Bounds[] = [];
+  const exteriorRegions = new Set<number>();
   let regionCount = 0;
 
   // 4方向探索。キューに入れる時点でIDを付け、重複追加を防止。
@@ -91,6 +93,15 @@ export function createBucketRegions(line: PixelBuffer, alphaThreshold = 64) {
       if (y + 1 < height) enqueue(index + width);
     }
     bounds[id] = box;
+    // Canvasの端につながっている領域を外側として記録する。
+    if (
+      box.minX === 0 ||
+      box.minY === 0 ||
+      box.maxX === width - 1 ||
+      box.maxY === height - 1
+    ) {
+      exteriorRegions.add(id);
+    }
   }
 
   // 半透明の縁を1pxだけ補完する。探索時のlabelsは変更しない。
@@ -127,6 +138,12 @@ export function createBucketRegions(line: PixelBuffer, alphaThreshold = 64) {
     if (x < 0 || y < 0 || x >= width || y >= height) return null;
     const id = labels[y * width + x];
     return id > 0 ? id : null;
+  }
+
+  /** 指定座標が線画の外側の領域に属するか判定する。 */
+  function isExteriorRegion(point: Point): boolean {
+    const id = getRegionAt(point);
+    return id !== null && exteriorRegions.has(id);
   }
 
   /** 同じ基準座標・同じサイズの塗りバッファに直接上書き。履歴操作はしない。 */
@@ -186,5 +203,12 @@ export function createBucketRegions(line: PixelBuffer, alphaThreshold = 64) {
     };
   }
 
-  return { width, height, regionCount, getRegionAt, fillRegion };
+  return {
+    width,
+    height,
+    regionCount,
+    getRegionAt,
+    isExteriorRegion,
+    fillRegion,
+  };
 }
