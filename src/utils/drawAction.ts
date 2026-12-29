@@ -22,6 +22,7 @@ import type {
   BucketAction,
   Color,
 } from '@/types/painter';
+import { rgbaToString } from '@/utils/colorUtils';
 
 export function drawAction(
   ctx: CanvasRenderingContext2D,
@@ -63,7 +64,7 @@ export function drawAction(
         const c = brush.color ?? { r: 0, g: 0, b: 0, a: 1 };
 
         ctx.globalCompositeOperation = 'source-over';
-        ctx.fillStyle = `rgba(${c.r},${c.g},${c.b},${c.a})`;
+        ctx.fillStyle = rgbaToString(c);
         ctx.globalAlpha = 1;
 
         if (brush.brushType === 'marker') {

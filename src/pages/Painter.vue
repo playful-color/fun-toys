@@ -147,6 +147,9 @@ function cancelCharacterSwitch() {
 
 function confirmCharacterSwitch() {
   canvasManagerRef.value?.confirmCharacterSwitch();
+
+  // 線画の切り替え確定時にカラーピッカーを閉じる
+  showColorPicker.value = false;
 }
 </script>
 

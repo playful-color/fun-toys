@@ -16,6 +16,7 @@
 
 import { ref, watch, computed, Ref } from 'vue';
 import type { Color, Point } from '@/types/painter';
+import { rgbaToString } from '@/utils/colorUtils';
 import type { CSSProperties } from 'vue';
 import type { CanvasDisplayLayout } from '@/composables/painter/useCanvas';
 
@@ -145,7 +146,7 @@ export function useBrushCursor({
 
     const color = isEraser.value
       ? 'rgba(80,80,80,0.8)'
-      : `rgba(${selectedColor.value.r},${selectedColor.value.g},${selectedColor.value.b},${selectedColor.value.a})`;
+      : rgbaToString(selectedColor.value);
 
     const border = isEraser.value
       ? `${borderWidth}px dashed ${color}`
@@ -173,7 +174,6 @@ export function useBrushCursor({
   // --- PCカーソル更新 ---------------------------------
   function updateBrushCursor() {
     const size = isEraser.value ? eraserSize.value : brushSize.value;
-    const { r, g, b, a } = selectedColor.value;
 
     // WHY:
     // - ブラシ状態やCanvasの表示サイズの変更時にカーソルを再生成し、毎フレームの生成を防ぐ。
@@ -182,7 +182,7 @@ export function useBrushCursor({
       {
         color: isEraser.value
           ? 'rgba(80,80,80,0.8)'
-          : `rgba(${r},${g},${b},${a})`,
+          : rgbaToString(selectedColor.value),
         dashed: isEraser.value,
       }
     );

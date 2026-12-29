@@ -11,6 +11,7 @@
 
 import type { Ref } from 'vue';
 import type { Character, Color, Point } from '@/types/painter';
+import { rgbaToString } from '@/utils/colorUtils';
 import { createBucketRegions } from '@/utils/bucketRegions';
 
 interface UseBucketParams {
@@ -143,7 +144,12 @@ export function useBucket({ paintCanvasRef, characters }: UseBucketParams) {
       ctx.restore();
     }
     if (a > 0) {
-      ctx.fillStyle = `rgba(${channel(color.r)},${channel(color.g)},${channel(color.b)},${a})`;
+      ctx.fillStyle = rgbaToString({
+        r: channel(color.r),
+        g: channel(color.g),
+        b: channel(color.b),
+        a,
+      });
       ctx.fill(region.path);
     }
     ctx.restore();

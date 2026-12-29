@@ -1,7 +1,12 @@
 <template>
   <div ref="toolbar" class="toolbar">
     <div class="toolbar-inner show">
-      <div class="color_wraper" v-show="showColorPicker" :style="pickerStyle">
+      <div
+        ref="pickerWrapper"
+        class="color_wraper"
+        v-show="showColorPicker"
+        :style="pickerStyle"
+      >
         <ColorPicker />
 
         <div v-if="!isBucket" class="brush_tools">
@@ -32,6 +37,18 @@
             <span class="label">まほう</span>
           </button>
         </div>
+        <!-- 選択した色で描画を開始する -->
+        <button
+          type="button"
+          class="picker-confirm-btn"
+          :style="{ backgroundColor: brushIconColor }"
+          @click="emit('update:showColorPicker', false)"
+        >
+          <span class="picker-confirm-label">
+            <font-awesome-icon icon="paintbrush" />
+            このいろでぬる
+          </span>
+        </button>
       </div>
 
       <button
@@ -90,7 +107,7 @@
           class="size-indicator"
           :style="{
             fontSize: Math.max(12, localBrushSize * 0.2) + 'px',
-            backgroundColor: `rgba(${selectedColor.r}, ${selectedColor.g}, ${selectedColor.b}, ${selectedColor.a})`,
+            backgroundColor: rgbaToString(selectedColor),
             color: '#fff',
             textAlign: 'center',
             borderRadius: '50%',
@@ -174,10 +191,18 @@
  * - Undo/Redo・画像出力・線画切り替えは親コンポーネントを通じて実行する。
  */
 
-import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue';
+import {
+  ref,
+  computed,
+  watch,
+  onMounted,
+  onBeforeUnmount,
+  nextTick,
+} from 'vue';
 import type { BrushType } from '@/types/painter';
 import ColorPicker from '/src/components/Painter/ColorPicker.vue';
 import { useColorStore } from '@/stores/useColorStore';
+import { rgbaToString } from '@/utils/colorUtils';
 import { usePainterStore } from '@/stores/usePainterStore';
 import { storeToRefs } from 'pinia';
 
@@ -214,12 +239,11 @@ const brushIcon = computed(() =>
 );
 
 const brushIconColor = computed(() => {
-  const c = colorStore.selectedColor;
-  return `rgba(${c.r}, ${c.g}, ${c.b}, ${c.a})`;
+  return rgbaToString(colorStore.selectedColor);
 });
 
 // --- カラーピッカー制御 -----------------------------
-function onBrushClick() {
+async function onBrushClick() {
   const wasBucket = props.isBucket;
   if (localIsEraser.value) localIsEraser.value = false;
   emit('update:isBucket', false);
@@ -227,16 +251,22 @@ function onBrushClick() {
   const next = wasBucket || !props.showColorPicker;
   emit('update:showColorPicker', next);
 
+  // ツール切り替えによるDOM更新完了後に表示位置を取得する
+  await nextTick();
+
   if (next && brushBtn.value) {
     updatePickerPosition(brushBtn.value);
   }
 }
 
-function onBucketClick() {
+async function onBucketClick() {
   const next = !props.isBucket || !props.showColorPicker;
   localIsEraser.value = false;
   emit('update:isBucket', true);
   emit('update:showColorPicker', next);
+
+  // ツール切り替えによるDOM更新完了後に表示位置を取得する
+  await nextTick();
 
   if (next && bucketBtn.value) {
     updatePickerPosition(bucketBtn.value);
@@ -364,12 +394,35 @@ const brushBtn = ref<HTMLElement | null>(null);
 const bucketBtn = ref<HTMLElement | null>(null);
 const toolbar = ref<HTMLElement | null>(null);
 const canvasEl = ref<HTMLElement | null>(null);
-
+const pickerWrapper = ref<HTMLElement | null>(null);
 const isMobile = ref(window.innerWidth <= 768);
 
-const onResize = () => {
-  isMobile.value = window.innerWidth <= 768;
+const onResize = async () => {
+  const nextIsMobile = window.innerWidth <= 768;
+
+  // PC・SPの切り替えを検知する
+  const isDeviceChanged = isMobile.value !== nextIsMobile;
+
+  isMobile.value = nextIsMobile;
   updateToolbarPosition();
+
+  // PC・SPが切り替わった場合はピッカーを閉じる
+  if (isDeviceChanged) {
+    emit('update:showColorPicker', false);
+    return;
+  }
+
+  // ピッカーが閉じている場合は位置を更新しない
+  if (!props.showColorPicker) return;
+
+  // DOM更新完了後に表示位置を再計算する
+  await nextTick();
+
+  const btn = props.isBucket ? bucketBtn.value : brushBtn.value;
+
+  if (btn && props.showColorPicker) {
+    await updatePickerPosition(btn);
+  }
 };
 
 onMounted(() => {
@@ -394,7 +447,7 @@ onBeforeUnmount(() => {
 // --- カラーピッカー位置 -----------------------------
 const pickerStyle = ref<Record<string, string>>({});
 
-const updatePickerPosition = (btn: HTMLElement) => {
+const updatePickerPosition = async (btn: HTMLElement) => {
   const rect = btn.getBoundingClientRect();
 
   pickerStyle.value = isMobile.value
@@ -410,6 +463,47 @@ const updatePickerPosition = (btn: HTMLElement) => {
         position: 'fixed',
         zIndex: '1000',
       };
+
+  // PCでは従来の表示位置を維持する
+  if (!isMobile.value) return;
+
+  await nextTick();
+
+  if (!pickerWrapper.value || !props.showColorPicker) return;
+
+  const pickerRect = pickerWrapper.value.getBoundingClientRect();
+  const buttonRect = btn.getBoundingClientRect();
+  const paletteRect = pickerWrapper.value
+    .querySelector('.palette')
+    ?.getBoundingClientRect();
+
+  const margin = 8;
+
+  // プリセットパレットの上端を表示範囲の下限とする
+  const bottomLimit = Math.min(
+    window.innerHeight,
+    paletteRect?.top ?? window.innerHeight
+  );
+
+  // 画面外にはみ出さないように位置を補正する
+  const top = Math.max(
+    margin,
+    Math.min(buttonRect.top, bottomLimit - pickerRect.height - margin)
+  );
+
+  const left = Math.max(
+    margin,
+    Math.min(
+      buttonRect.right + margin,
+      window.innerWidth - pickerRect.width - margin
+    )
+  );
+
+  pickerStyle.value = {
+    ...pickerStyle.value,
+    top: `${rect.top + top - pickerRect.top}px`,
+    left: `${rect.right + 8 + left - pickerRect.left}px`,
+  };
 };
 
 // --- サイズ変更 ------------------------------------
@@ -442,6 +536,7 @@ const updateToolbarPosition = () => {
 @use '@/assets/styles/variables' as vars;
 @use '@/assets/styles/mixins' as *;
 .color_wraper {
+  position: fixed;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -478,6 +573,22 @@ const updateToolbarPosition = () => {
       &.tool-active {
         background: rgba(0, 0, 0, 0.08);
         border-radius: 6px;
+      }
+      &.picker-confirm-btn {
+        width: 100%;
+        min-height: 44px;
+        padding: 8px;
+        border: 1px solid #aaa;
+        border-radius: 8px;
+        font-size: 16px;
+        cursor: pointer;
+
+        .picker-confirm-label {
+          background-color: #fff;
+          color: #333;
+          padding: 4px 8px;
+          border-radius: 6px;
+        }
       }
     }
   }
