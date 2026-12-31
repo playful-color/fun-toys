@@ -104,4 +104,60 @@ describe('バケツの領域判定', () => {
     expect(result).toBeNull();
     expect(paint.data.every((value) => value === 0)).toBe(true);
   });
+
+  it('閉じた線画の内側と外側を判定できる', () => {
+    const line = {
+      width: 5,
+      height: 5,
+      data: new Uint8ClampedArray(5 * 5 * 4),
+    };
+
+    // 中央に閉じた四角形を作る
+    for (let y = 1; y <= 3; y++) {
+      for (let x = 1; x <= 3; x++) {
+        if (x === 1 || x === 3 || y === 1 || y === 3) {
+          line.data[(y * line.width + x) * 4 + 3] = 255;
+        }
+      }
+    }
+
+    const regions = createBucketRegions(line);
+
+    expect(regions.isExteriorRegion({ x: 0, y: 0 })).toBe(true);
+    expect(regions.isExteriorRegion({ x: 2, y: 2 })).toBe(false);
+  });
+
+  it('Canvasの端につながる複数の領域を外側と判定できる', () => {
+    const regions = createBucketRegions(createLine());
+
+    expect(regions.isExteriorRegion({ x: 0, y: 1 })).toBe(true);
+    expect(regions.isExteriorRegion({ x: 4, y: 1 })).toBe(true);
+  });
+
+  it('線上や範囲外の座標を外側と判定しない', () => {
+    const regions = createBucketRegions(createLine());
+
+    expect(regions.isExteriorRegion({ x: 2, y: 1 })).toBe(false);
+    expect(regions.isExteriorRegion({ x: -1, y: 0 })).toBe(false);
+    expect(regions.isExteriorRegion({ x: width, y: 0 })).toBe(false);
+    expect(regions.isExteriorRegion({ x: 0, y: height })).toBe(false);
+    expect(regions.isExteriorRegion({ x: NaN, y: 0 })).toBe(false);
+  });
+
+  it('半透明の縁がCanvasの端に接していても内側の判定を維持する', () => {
+    const line = createBuffer();
+
+    for (let y = 0; y < height; y++) {
+      for (let x = 1; x <= 3; x++) {
+        if (x === 1 || x === 3 || y === 0 || y === 2) {
+          line.data[(y * width + x) * 4 + 3] = 128;
+        }
+      }
+    }
+
+    const regions = createBucketRegions(line);
+
+    expect(regions.isExteriorRegion({ x: 2, y: 1 })).toBe(false);
+    expect(regions.isExteriorRegion({ x: 0, y: 1 })).toBe(true);
+  });
 });

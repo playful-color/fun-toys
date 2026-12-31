@@ -58,11 +58,52 @@ export interface BrushAction {
   startColor?: Color; // NOTE: グラデーションや補助機能を見据えた将来的な拡張枠（現状未使用）
 }
 
-/** ピクセル単位の塗りつぶし操作モデル：バケツ塗り実行時の座標と色を保持し、Undo/Redoの単位として扱う */
+/** 塗りつぶし領域の横方向に連続したピクセル範囲 */
+export interface BucketFillSpan {
+  x: number;
+  y: number;
+  width: number;
+}
+
+/** 縁補完の範囲と、その位置にある元のブラシ色 */
+export interface BucketFillFringeSpan extends BucketFillSpan {
+  // 各ピクセルのRGBA値を横方向の順番で保持する。
+  brushRgba: number[];
+
+  // 各ピクセルにおけるブラシの被覆率（0～255）。
+  brushCoverage?: number[];
+}
+
+/** 縮小・移動時に縁と接続するブラシ側の元の描画ピクセル */
+export interface BucketFillJoinSpan extends BucketFillSpan {
+  rgba: number[];
+}
+
+/** バケツ操作時に確定した塗りつぶし範囲 */
+export interface BucketFillArea {
+  spans: BucketFillSpan[];
+  bounds: {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  };
+
+  // ブラシの半透明の縁を補完するためのデータ。
+  fringeSpans?: BucketFillFringeSpan[];
+
+  // 表示時の縁との接続に使う。基準座標の描画・領域判定には使わない。
+  joinSpans?: BucketFillJoinSpan[];
+}
+
+/** ピクセル単位の塗りつぶし操作モデル：Undo/Redoの単位として扱う */
 export interface BucketAction {
   type: 'bucket';
   startPoint: Point;
   fillColor: Color;
+
+  // 自由描画の塗りつぶし範囲（未指定は従来の領域判定）
+  fillArea?: BucketFillArea;
 }
 
 /** すべての描画操作を「1つの時系列履歴」として一元管理するためのUnion型（PainterStoreで使用） */

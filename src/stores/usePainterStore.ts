@@ -9,6 +9,8 @@
  * - 確定画像の生成に失敗した場合は、既存の操作履歴を保持する。
  * - ピクセルバッファはリアクティブ化せずに管理する。
  * - 描画データの永続化はpainterPersistenceに委譲する。
+ * - 確定画像と境界判定用・ブラシ色取得用の画像データを同時に管理する。
+ * - すべての画像データの生成に成功した場合だけ履歴を圧縮する。
  */
 
 import { defineStore } from 'pinia';
@@ -16,10 +18,20 @@ import { ref } from 'vue';
 import type { PaintAction, PaintingScene } from '@/types/painter';
 import { loadPainter, queuePainterSave } from '@/utils/painterPersistence';
 
+interface BaseSnapshots {
+  base: ImageData | null;
+  baseBoundary: ImageData | null;
+  baseBrushColor: ImageData | null;
+}
+
 type Compactor = (
-  base: ImageData | null,
+  snapshots: BaseSnapshots,
   actions: PaintAction[]
-) => ImageData | null;
+) => {
+  base: ImageData;
+  baseBoundary: ImageData;
+  baseBrushColor: ImageData;
+} | null;
 export const usePainterStore = defineStore('painter', () => {
   const isPainting = ref(false);
   const actions = ref<PaintAction[]>([]);
@@ -28,6 +40,8 @@ export const usePainterStore = defineStore('painter', () => {
   const MAX_HISTORY_SIZE = 100;
   // ピクセルバッファをリアクティブ化しない。
   let base: ImageData | null = null;
+  let baseBoundary: ImageData | null = null;
+  let baseBrushColor: ImageData | null = null;
   let scene: PaintingScene | null = null;
   let compactor: Compactor | null = null;
 
@@ -38,6 +52,8 @@ export const usePainterStore = defineStore('painter', () => {
     isPainting.value = false;
   };
   const getBaseSnapshot = () => base;
+  const getBaseBoundarySnapshot = () => baseBoundary;
+  const getBaseBrushColorSnapshot = () => baseBrushColor;
   const getScene = () => scene;
   function setScene(value: PaintingScene): void {
     scene = { ...value };
@@ -52,20 +68,48 @@ export const usePainterStore = defineStore('painter', () => {
       actions.value.length - MAX_HISTORY_SIZE,
       actionIndex.value + 1
     );
+
     if (count <= 0 || !compactor) return false;
+
     try {
-      const next = compactor(base, actions.value.slice(0, count));
+      const next = compactor(
+        {
+          base,
+          baseBoundary,
+          baseBrushColor,
+        },
+        actions.value.slice(0, count)
+      );
+
       if (!next) return false;
-      // 確定画像の生成が成功したときだけ履歴を削る。
-      base = next;
+
+      // 3種類の画像データのサイズが一致することを確認する。
+      const { width, height } = next.base;
+
+      if (
+        next.baseBoundary.width !== width ||
+        next.baseBoundary.height !== height ||
+        next.baseBrushColor.width !== width ||
+        next.baseBrushColor.height !== height
+      ) {
+        return false;
+      }
+
+      // すべての画像データの生成が成功したときだけ履歴を削る。
+      base = next.base;
+      baseBoundary = next.baseBoundary;
+      baseBrushColor = next.baseBrushColor;
+
       actions.value = actions.value.slice(count);
       actionIndex.value -= count;
+
       return true;
     } catch (error) {
       console.error(
         '確定画像の生成に失敗しました。描画履歴は保持します。',
         error
       );
+
       return false;
     }
   }
@@ -75,9 +119,12 @@ export const usePainterStore = defineStore('painter', () => {
       actions: actions.value,
       actionIndex: actionIndex.value,
       base,
+      baseBoundary,
+      baseBrushColor,
       scene,
     });
   }
+
   function addAction(action: PaintAction): void {
     actions.value = [...actions.value.slice(0, actionIndex.value + 1), action];
     actionIndex.value = actions.value.length - 1;
@@ -106,6 +153,26 @@ export const usePainterStore = defineStore('painter', () => {
       : actions.value.length - 1;
     actionIndex.value = Math.max(-1, Math.min(actions.value.length - 1, index));
     base = saved.base instanceof ImageData ? saved.base : null;
+    // 確定画像とブラシ関連データの整合性を確認する。
+    const boundary = saved.baseBoundary;
+    const brushColor = saved.baseBrushColor;
+
+    if (
+      base &&
+      boundary instanceof ImageData &&
+      brushColor instanceof ImageData &&
+      boundary.width === base.width &&
+      boundary.height === base.height &&
+      brushColor.width === base.width &&
+      brushColor.height === base.height
+    ) {
+      baseBoundary = boundary;
+      baseBrushColor = brushColor;
+    } else {
+      // 旧保存形式や不整合のあるブラシ関連データは使用しない。
+      baseBoundary = null;
+      baseBrushColor = null;
+    }
     const stored = saved.scene;
     scene =
       stored &&
@@ -119,6 +186,8 @@ export const usePainterStore = defineStore('painter', () => {
   }
   function clear(): void {
     base = null;
+    baseBoundary = null;
+    baseBrushColor = null;
     scene = null;
     actions.value = [];
     actionIndex.value = -1;
@@ -134,6 +203,8 @@ export const usePainterStore = defineStore('painter', () => {
     currentAction,
     actionIndex,
     getBaseSnapshot,
+    getBaseBoundarySnapshot,
+    getBaseBrushColorSnapshot,
     getScene,
     setScene,
     setCompactor,
