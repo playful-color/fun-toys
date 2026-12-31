@@ -20,6 +20,7 @@ import type {
   PaintAction,
   BrushAction,
   BucketAction,
+  BucketFillArea,
   Color,
 } from '@/types/painter';
 import { rgbaToString } from '@/utils/colorUtils';
@@ -31,7 +32,8 @@ export function drawAction(
     x: number,
     y: number,
     color: Color,
-    ctx: CanvasRenderingContext2D
+    ctx: CanvasRenderingContext2D,
+    fillArea?: BucketFillArea
   ) => void
 ) {
   switch (action.type) {
@@ -45,7 +47,8 @@ export function drawAction(
         bucketAction.startPoint.x,
         bucketAction.startPoint.y,
         bucketAction.fillColor,
-        ctx
+        ctx,
+        bucketAction.fillArea
       );
       return;
     }

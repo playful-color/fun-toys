@@ -14,7 +14,12 @@
  */
 
 import type { Ref } from 'vue';
-import type { PainterStore, PaintAction, Color } from '@/types/painter';
+import type {
+  PainterStore,
+  PaintAction,
+  Color,
+  BucketFillArea,
+} from '@/types/painter';
 import { drawAction } from '@/utils/drawAction';
 
 interface UseRenderingParams {
@@ -27,7 +32,8 @@ interface UseRenderingParams {
     x: number,
     y: number,
     color: Color,
-    ctx: CanvasRenderingContext2D
+    ctx: CanvasRenderingContext2D,
+    fillArea?: BucketFillArea
   ) => void;
 }
 export function useRendering({

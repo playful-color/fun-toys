@@ -7,12 +7,37 @@
  * - 領域ごとの描画パスをPath2Dとしてキャッシュし、再描画時に再利用する。
  * - 描画履歴の登録はusePainter側で行い、本モジュールは領域判定と描画を担当する。
  * - 線画の変更時に領域キャッシュを初期化する。
+ * - 自由描画では操作時に確定した塗りつぶし範囲を再利用する。
+ * - 描画履歴から境界判定用の画像データを再構築する。
+ * - バケツで上書きされた範囲はブラシの境界から除外する。
+ * - 線画の外側ではブラシの境界を考慮して塗りつぶし範囲を生成する。
+ * - 縁補完用にブラシ本来の色と不透明度を再構築する。
+ * - 境界判定用とブラシ色取得用の履歴再構築処理を共通化する。
+ * - 縁補完の範囲と元のブラシ色を操作時に確定する。
+ * - 縁補完ではバケツ色の上に元のブラシ色を合成する。
+ * - 塗り直し時も以前のバケツ色を残さず置換する。
+ * - 縁補完ではブラシの被覆率を考慮し、半透明色の境目が濃くなるのを防ぐ。
  */
 
 import type { Ref } from 'vue';
-import type { Character, Color, Point } from '@/types/painter';
+import type {
+  Character,
+  Color,
+  Point,
+  BrushAction,
+  BucketFillArea,
+  BucketFillFringeSpan,
+  PaintAction,
+} from '@/types/painter';
 import { rgbaToString } from '@/utils/colorUtils';
 import { createBucketRegions } from '@/utils/bucketRegions';
+import { drawBrushBoundary } from '@/utils/brushBoundary';
+import {
+  createFreeDrawingBucketRegions,
+  createBucketFillArea,
+  createBrushFringeSpans,
+} from '@/utils/freeDrawingBucket';
+import { drawAction } from '@/utils/drawAction';
 
 interface UseBucketParams {
   paintCanvasRef: Ref<HTMLCanvasElement | null>;
@@ -27,11 +52,16 @@ interface RegionPath {
 export function useBucket({ paintCanvasRef, characters }: UseBucketParams) {
   let sceneReady = false;
   let regions: ReturnType<typeof createBucketRegions> | null = null;
+  let lineSnapshot: ImageData | null = null;
   const paths = new Map<number, RegionPath>();
+
+  // 自由描画の塗りつぶし範囲に対応する描画パス。
+  const freeDrawingPaths = new WeakMap<BucketFillArea, RegionPath>();
 
   function invalidate(): void {
     sceneReady = false;
     regions = null;
+    lineSnapshot = null;
     paths.clear();
   }
 
@@ -69,14 +99,19 @@ export function useBucket({ paintCanvasRef, characters }: UseBucketParams) {
     for (const ch of characters) {
       ctx.drawImage(ch.img, ch.x, ch.y, ch.width, ch.height);
     }
-    regions = createBucketRegions(
-      ctx.getImageData(0, 0, line.width, line.height)
-    );
+    lineSnapshot = ctx.getImageData(0, 0, line.width, line.height);
+
+    regions = createBucketRegions(lineSnapshot);
     return regions;
   }
 
   function getRegionAt(point: Point): number | null {
     return getRegions()?.getRegionAt(point) ?? null;
+  }
+
+  /** 指定座標が線画の外側に属するか判定する。 */
+  function isExteriorRegion(point: Point): boolean {
+    return getRegions()?.isExteriorRegion(point) ?? false;
   }
 
   function getPath(point: Point): RegionPath | null {
@@ -117,18 +152,150 @@ export function useBucket({ paintCanvasRef, characters }: UseBucketParams) {
     return value;
   }
 
+  /** 確定済みの塗りつぶし範囲から描画パスを取得する。 */
+  function getFreeDrawingPath(area: BucketFillArea): RegionPath {
+    const cached = freeDrawingPaths.get(area);
+    if (cached) return cached;
+    const path = new Path2D();
+    for (const span of area.spans) {
+      path.rect(span.x, span.y, span.width, 1);
+    }
+    const value: RegionPath = {
+      path,
+      bounds: area.bounds,
+    };
+    freeDrawingPaths.set(area, value);
+    return value;
+  }
+
+  /** 指定された領域の描画内容を消去する。 */
+  function clearRegion(
+    ctx: CanvasRenderingContext2D,
+    region: RegionPath
+  ): void {
+    ctx.save();
+    ctx.clip(region.path);
+
+    const b = region.bounds;
+
+    ctx.clearRect(b.x, b.y, b.width, b.height);
+    ctx.restore();
+  }
+
+  /** ブラシの半透明の縁にバケツ色を補完する。 */
+  function drawBrushFringe(
+    ctx: CanvasRenderingContext2D,
+    spans: BucketFillFringeSpan[],
+    color: Color
+  ): void {
+    if (!spans.length) return;
+
+    // 縁補完に必要な矩形範囲を取得する。
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+
+    const path = new Path2D();
+
+    for (const span of spans) {
+      minX = Math.min(minX, span.x);
+      minY = Math.min(minY, span.y);
+      maxX = Math.max(maxX, span.x + span.width);
+      maxY = Math.max(maxY, span.y + 1);
+
+      path.rect(span.x, span.y, span.width, 1);
+    }
+
+    const bounds = {
+      x: minX,
+      y: minY,
+      width: maxX - minX,
+      height: maxY - minY,
+    };
+
+    // 縁補完専用のCanvasを生成する。
+    const canvas = document.createElement('canvas');
+
+    canvas.width = bounds.width;
+    canvas.height = bounds.height;
+
+    const fringeCtx = canvas.getContext('2d');
+
+    if (!fringeCtx) return;
+
+    const image = new ImageData(bounds.width, bounds.height);
+
+    // バケツ色の上に元のブラシ色を合成する。
+    for (const span of spans) {
+      for (let i = 0; i < span.width; i++) {
+        const source = i * 4;
+
+        const brushAlpha = span.brushRgba[source + 3] / 255;
+
+        // ブラシ自体の不透明度と被覆率を区別する。
+        // 被覆率を持たない旧データは従来の合成方式を維持する。
+        const coverage = Math.max(
+          brushAlpha,
+          (span.brushCoverage?.[i] ?? span.brushRgba[source + 3]) / 255
+        );
+
+        // ブラシが覆っていない割合にバケツ色を補完する。
+        const bucketAlpha = color.a * (1 - coverage);
+
+        const alpha = brushAlpha + bucketAlpha;
+
+        if (alpha === 0) continue;
+
+        const x = span.x + i - bounds.x;
+        const y = span.y - bounds.y;
+        const index = (y * bounds.width + x) * 4;
+
+        image.data[index] = Math.round(
+          (span.brushRgba[source] * brushAlpha + color.r * bucketAlpha) / alpha
+        );
+
+        image.data[index + 1] = Math.round(
+          (span.brushRgba[source + 1] * brushAlpha + color.g * bucketAlpha) /
+            alpha
+        );
+
+        image.data[index + 2] = Math.round(
+          (span.brushRgba[source + 2] * brushAlpha + color.b * bucketAlpha) /
+            alpha
+        );
+
+        image.data[index + 3] = Math.round(alpha * 255);
+      }
+    }
+
+    fringeCtx.putImageData(image, 0, 0);
+
+    ctx.save();
+
+    // 以前のバケツ色を残さず、補完部分だけ置換する。
+    clearRegion(ctx, { path, bounds });
+
+    // 基準座標のピクセルを補間せず描画する。
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(canvas, bounds.x, bounds.y);
+
+    ctx.restore();
+  }
+
   /** drawAction から呼ぶ描画専用 API。現在の transform をそのまま利用。 */
   function drawBucket(
     x: number,
     y: number,
     color: Color,
-    targetCtx?: CanvasRenderingContext2D
+    targetCtx?: CanvasRenderingContext2D,
+    fillArea?: BucketFillArea
   ): void {
     if (!color || ![color.r, color.g, color.b, color.a].every(Number.isFinite))
       return;
     const ctx = targetCtx ?? paintCanvasRef.value?.getContext('2d');
     if (!ctx) return;
-    const region = getPath({ x, y });
+    const region = fillArea ? getFreeDrawingPath(fillArea) : getPath({ x, y });
     if (!region) return;
     const a = Math.round(Math.max(0, Math.min(1, color.a)) * 255) / 255;
     const channel = (v: number) => Math.round(Math.max(0, Math.min(255, v)));
@@ -137,23 +304,170 @@ export function useBucket({ paintCanvasRef, characters }: UseBucketParams) {
     ctx.globalAlpha = 1;
     // 半透明の色でも以前のブラシ・バケツ色を残さず置換する。
     if (a < 1) {
-      ctx.save();
-      ctx.clip(region.path);
-      const b = region.bounds;
-      ctx.clearRect(b.x, b.y, b.width, b.height);
-      ctx.restore();
+      clearRegion(ctx, region);
     }
+    const fillColor: Color = {
+      r: channel(color.r),
+      g: channel(color.g),
+      b: channel(color.b),
+      a,
+    };
+
     if (a > 0) {
-      ctx.fillStyle = rgbaToString({
-        r: channel(color.r),
-        g: channel(color.g),
-        b: channel(color.b),
-        a,
-      });
+      ctx.fillStyle = rgbaToString(fillColor);
       ctx.fill(region.path);
     }
+
+    // 自由描画のブラシ境界にある半透明の縁を補完する。
+    if (fillArea?.fringeSpans?.length) {
+      drawBrushFringe(ctx, fillArea.fringeSpans, fillColor);
+    }
+
     ctx.restore();
   }
 
-  return { prepareScene, invalidate, getRegionAt, drawBucket };
+  /** 描画履歴からブラシの画像データを再構築する。 */
+  function createBrushSnapshot(
+    actions: PaintAction[],
+    base: ImageData | null,
+    renderBrush: (ctx: CanvasRenderingContext2D, action: BrushAction) => void
+  ): ImageData | null {
+    const engine = getRegions();
+
+    if (!engine) return null;
+
+    const { width, height } = engine;
+
+    const canvas = document.createElement('canvas');
+
+    canvas.width = width;
+    canvas.height = height;
+
+    const ctx = canvas.getContext('2d', {
+      willReadFrequently: true,
+    });
+
+    if (!ctx) return null;
+
+    // 圧縮済みのデータがあれば先に復元する。
+    if (base) {
+      ctx.putImageData(base, 0, 0);
+    }
+
+    // 操作順にブラシの描画内容を再構築する。
+    for (const action of actions) {
+      if (action.type === 'brush') {
+        renderBrush(ctx, action);
+        continue;
+      }
+
+      // 不正な色によるバケツ操作は無視する。
+      const color = action.fillColor;
+
+      if (
+        !color ||
+        ![color.r, color.g, color.b, color.a].every(Number.isFinite)
+      ) {
+        continue;
+      }
+
+      // バケツで上書きされた通常の塗りつぶし範囲を除去する。
+      const region = action.fillArea
+        ? getFreeDrawingPath(action.fillArea)
+        : getPath(action.startPoint);
+
+      if (region) {
+        clearRegion(ctx, region);
+      }
+    }
+
+    return ctx.getImageData(0, 0, width, height);
+  }
+
+  /** 描画履歴から境界判定用の画像データを再構築する。 */
+  function createBrushBoundarySnapshot(
+    actions: PaintAction[],
+    baseBoundary: ImageData | null = null
+  ): ImageData | null {
+    return createBrushSnapshot(actions, baseBoundary, drawBrushBoundary);
+  }
+
+  /** 描画履歴からブラシ本来の色を再構築する。 */
+  function createBrushColorSnapshot(
+    actions: PaintAction[],
+    baseBrushColor: ImageData | null = null
+  ): ImageData | null {
+    return createBrushSnapshot(actions, baseBrushColor, (ctx, action) =>
+      drawAction(ctx, action)
+    );
+  }
+
+  /** 線画の外側における塗りつぶし範囲を生成する。 */
+  function createFreeDrawingFillArea(
+    point: Point,
+    actions: PaintAction[],
+    baseBoundary: ImageData | null = null,
+    baseBrushColor: ImageData | null = null
+  ): BucketFillArea | null {
+    const engine = getRegions();
+
+    if (!engine || !engine.isExteriorRegion(point) || !lineSnapshot) {
+      return null;
+    }
+
+    const boundary = createBrushBoundarySnapshot(actions, baseBoundary);
+
+    if (!boundary) return null;
+
+    // 線画とブラシの境界を組み合わせる。
+    const combined = createFreeDrawingBucketRegions(lineSnapshot, boundary);
+
+    // 操作時点の通常の塗りつぶし範囲を確定する。
+    const area = createBucketFillArea(combined, point);
+
+    if (!area) return null;
+
+    // 塗りつぶし領域に接するブラシの縁を取得する。
+    const fringeSpans = createBrushFringeSpans(combined, point, boundary);
+
+    // 補完対象がなければブラシ色の再構築は不要。
+    if (!fringeSpans.length) return area;
+
+    // 縁にある元のブラシ色を再構築する。
+    const brushColor = createBrushColorSnapshot(actions, baseBrushColor);
+
+    if (!brushColor) return null;
+
+    return {
+      ...area,
+      fringeSpans: fringeSpans.map((span) => {
+        const start = (span.y * brushColor.width + span.x) * 4;
+
+        const end = start + span.width * 4;
+
+        // 境界判定用データからブラシの被覆率を取得する。
+        const brushCoverage = Array.from(
+          { length: span.width },
+          (_, i) => boundary.data[start + i * 4 + 3]
+        );
+
+        return {
+          ...span,
+          brushRgba: Array.from(brushColor.data.subarray(start, end)),
+          brushCoverage,
+        };
+      }),
+    };
+  }
+
+  return {
+    prepareScene,
+    invalidate,
+    getRegionAt,
+    isExteriorRegion,
+    drawBucket,
+    createBrushBoundarySnapshot,
+    createBrushColorSnapshot,
+    createFreeDrawingFillArea,
+  };
 }

@@ -12,6 +12,7 @@
  * - 描画履歴の永続化はStoreを通じて行う。
  * - サムネイル・保存画像は基準座標の描画内容と線画を合成し、
  *   現在の描画状態や保存データを変更しない。
+ * - 線画の外側では自由描画の境界を考慮したバケツ操作を行う。
  *
  * TODO:
  * - 描画状態の管理方法の整理。
@@ -23,6 +24,7 @@ import { onMounted, onUnmounted, watch, ref, Ref } from 'vue';
 import type {
   Color,
   Point,
+  BucketFillArea,
   BrushType,
   Character,
   PaintingScene,
@@ -107,29 +109,111 @@ export function usePainter({
   painterStore.setCompactor(compact);
   let sceneReady = false;
 
+  /** 確定した塗りつぶし範囲と縁補完データが一致するか判定する。 */
+  function isSameFillArea(
+    first: BucketFillArea,
+    second: BucketFillArea
+  ): boolean {
+    if (first.spans.length !== second.spans.length) {
+      return false;
+    }
+
+    const sameSpans = first.spans.every((span, index) => {
+      const other = second.spans[index];
+
+      return (
+        span.x === other.x && span.y === other.y && span.width === other.width
+      );
+    });
+
+    if (!sameSpans) return false;
+
+    // 縁補完データがない場合は空配列として比較する。
+    const firstFringe = first.fringeSpans ?? [];
+    const secondFringe = second.fringeSpans ?? [];
+
+    if (firstFringe.length !== secondFringe.length) {
+      return false;
+    }
+
+    return firstFringe.every((span, index) => {
+      const other = secondFringe[index];
+
+      const coverage = span.brushCoverage ?? [];
+      const otherCoverage = other.brushCoverage ?? [];
+
+      return (
+        span.x === other.x &&
+        span.y === other.y &&
+        span.width === other.width &&
+        span.brushRgba.length === other.brushRgba.length &&
+        span.brushRgba.every((value, i) => value === other.brushRgba[i]) &&
+        coverage.length === otherCoverage.length &&
+        coverage.every((value, i) => value === otherCoverage[i])
+      );
+    });
+  }
+
   // ユーザー操作時にだけ履歴を登録する。リプレイは drawBucket のみ。
   function fillBucketAt(input: { clientX: number; clientY: number }): void {
     if (!sceneReady || isPainting.value) return;
+
     const point = getBucketPoint(input);
+
     if (!point) return;
+
     const id = bucket.getRegionAt(point);
+
     if (id === null) return; // 線上・範囲外では操作しない
+
     const color = { ...colorStore.selectedColor };
     const last = painterStore.actions[painterStore.actionIndex];
+
+    let fillArea: BucketFillArea | undefined;
+
+    // 線画の外側では自由描画の境界も考慮する。
+    if (bucket.isExteriorRegion(point)) {
+      // Undo後の状態も正しく反映する。
+      const actions = painterStore.actions.slice(
+        0,
+        painterStore.actionIndex + 1
+      );
+
+      const area = bucket.createFreeDrawingFillArea(point, actions);
+
+      // ブラシの境界上では操作しない。
+      if (!area) return;
+
+      fillArea = area;
+    }
+
     // 直前と同一領域・同一色なら重複履歴を作らない。
     if (
       last?.type === 'bucket' &&
       last.startPoint &&
       last.fillColor &&
-      bucket.getRegionAt(last.startPoint) === id &&
       colorStore.isSameColor(last.fillColor, color)
-    )
-      return;
+    ) {
+      if (fillArea && last.fillArea) {
+        // 自由描画：確定した塗りつぶし範囲で比較する。
+        if (isSameFillArea(fillArea, last.fillArea)) {
+          return;
+        }
+      } else if (!fillArea && !last.fillArea) {
+        // 従来のバケツ：線画の領域IDで比較する。
+        if (bucket.getRegionAt(last.startPoint) === id) {
+          return;
+        }
+      }
+    }
+
     painterStore.addAction({
       type: 'bucket',
       startPoint: point,
       fillColor: color,
+      ...(fillArea ? { fillArea } : {}),
     });
+
     colorStore.pushRecentColor(color);
     redrawPaint();
   }

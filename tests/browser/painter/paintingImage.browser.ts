@@ -6,6 +6,7 @@ import { usePainterStore } from '@/stores/usePainterStore';
 import { useSparkEffect } from '@/effects/useSparkEffect';
 import { queuePainterSave } from '@/utils/painterPersistence';
 import type { BrushAction, BrushType, Color } from '@/types/painter';
+import { useColorStore } from '@/stores/useColorStore';
 
 // 描画と履歴圧縮は実処理を使い、IndexedDBへの保存だけを分離する。
 vi.mock('@/utils/painterPersistence', () => ({
@@ -67,11 +68,16 @@ describe('サムネイル・保存画像の生成', () => {
   let cleanup: (() => void) | undefined;
 
   // 左右の領域を分ける固定の線画で検証する。毎月のイラスト差し替えに依存しない。
-  async function mountPainter() {
+  async function mountPainter(withClosedLine = false) {
     const { canvas, ctx } = createCanvas();
     const line = createCanvas();
     line.ctx.fillStyle = '#000';
     line.ctx.fillRect(316, 0, 8, HEIGHT);
+    // 線画の内側に対するバケツ操作の検証用。
+    if (withClosedLine) {
+      line.ctx.fillRect(400, 100, 80, 80);
+      line.ctx.clearRect(404, 104, 72, 72);
+    }
     const img = await loadImage(line.canvas.toDataURL('image/png'));
     const paintCanvas = ref<HTMLCanvasElement | null>(canvas);
     const scale = ref(1);
@@ -121,6 +127,45 @@ describe('サムネイル・保存画像の生成', () => {
       panX,
       panY,
     };
+  }
+
+  // バケツ操作用のテスト環境を生成する。
+  async function mountBucketPainter(withClosedLine = false) {
+    const mounted = await mountPainter(withClosedLine);
+
+    const { painter, canvas } = mounted;
+    const colorStore = useColorStore();
+
+    // CanvasのCSS表示サイズと基準サイズを一致させる。
+    vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue(
+      new DOMRect(0, 0, WIDTH, HEIGHT)
+    );
+
+    function fillAt(x: number, y: number, color: Color = BLUE) {
+      colorStore.setSelectedColor(color);
+
+      painter.fillBucketAt({
+        clientX: x,
+        clientY: y,
+      });
+    }
+
+    return { ...mounted, fillAt };
+  }
+
+  // 線画の外側に閉じた四角形を描く。
+  function closedBrush(overrides: Partial<BrushAction> = {}): BrushAction {
+    return brush(60, {
+      points: [
+        { x: 60, y: 100 },
+        { x: 120, y: 100 },
+        { x: 120, y: 160 },
+        { x: 60, y: 160 },
+        { x: 60, y: 100 },
+      ],
+      renderVersion: 2,
+      ...overrides,
+    });
   }
 
   afterEach(() => {
@@ -262,5 +307,146 @@ describe('サムネイル・保存画像の生成', () => {
     painter.resetPaint();
     expect(painter.createSaveImage()).toBeNull();
     expect(painter.createThumbnail()).toBeNull();
+  });
+
+  it('自由描画の内側と背景を別々に塗りつぶせる', async () => {
+    const { store, ctx, fillAt } = await mountBucketPainter();
+
+    store.addAction(closedBrush());
+
+    // 自由描画の内側
+    fillAt(90, 130);
+
+    expect(getPixel(ctx, 90, 130)).toEqual([0, 0, 255, 255]);
+    expect(getPixel(ctx, 200, 200)).toEqual([0, 0, 0, 0]);
+    expect(getPixel(ctx, 60, 130)).toEqual([255, 0, 0, 255]);
+
+    const action = store.actions[store.actionIndex];
+
+    expect(action.type).toBe('bucket');
+
+    if (action.type === 'bucket') {
+      expect(action.fillArea).toBeDefined();
+    }
+
+    // 背景を別の色で塗る
+    fillAt(200, 200, { r: 0, g: 255, b: 0, a: 1 });
+
+    expect(getPixel(ctx, 200, 200)).toEqual([0, 255, 0, 255]);
+
+    // 自由描画の内側と境界は維持する
+    expect(getPixel(ctx, 90, 130)).toEqual([0, 0, 255, 255]);
+    expect(getPixel(ctx, 60, 130)).toEqual([255, 0, 0, 255]);
+  });
+
+  it('同じ色でも異なる領域には履歴を登録する', async () => {
+    const { store, ctx, fillAt } = await mountBucketPainter();
+
+    store.addAction(closedBrush());
+
+    fillAt(90, 130);
+
+    expect(store.actions).toHaveLength(2);
+
+    // 同一領域・同一色は重複登録しない
+    fillAt(95, 135);
+
+    expect(store.actions).toHaveLength(2);
+
+    // 同じ色でも背景は別の領域として扱う
+    fillAt(200, 200);
+
+    expect(store.actions).toHaveLength(3);
+    expect(getPixel(ctx, 200, 200)).toEqual([0, 0, 255, 255]);
+
+    // 背景内の別座標でも重複登録しない
+    fillAt(210, 210);
+
+    expect(store.actions).toHaveLength(3);
+  });
+
+  it('線画の内側では従来どおりブラシの境界を考慮しない', async () => {
+    const { store, ctx, fillAt } = await mountBucketPainter(true);
+
+    // 線画の内側をブラシで左右に分割する
+    store.addAction(
+      closedBrush({
+        points: [
+          { x: 440, y: 104 },
+          { x: 440, y: 176 },
+        ],
+      })
+    );
+
+    fillAt(420, 140);
+
+    // ブラシの線を含めて線画の領域全体を塗る
+    expect(getPixel(ctx, 420, 140)).toEqual([0, 0, 255, 255]);
+    expect(getPixel(ctx, 440, 140)).toEqual([0, 0, 255, 255]);
+    expect(getPixel(ctx, 460, 140)).toEqual([0, 0, 255, 255]);
+
+    // 線画の外側には影響しない
+    expect(getPixel(ctx, 500, 140)).toEqual([0, 0, 0, 0]);
+
+    const action = store.actions[store.actionIndex];
+
+    expect(action.type).toBe('bucket');
+
+    if (action.type === 'bucket') {
+      expect(action.fillArea).toBeUndefined();
+    }
+  });
+
+  it('ブラシの境界上ではバケツ操作を行わない', async () => {
+    const { store, fillAt } = await mountBucketPainter();
+
+    store.addAction(closedBrush());
+
+    fillAt(60, 130);
+
+    // バケツの履歴を追加しない
+    expect(store.actions).toHaveLength(1);
+    expect(store.actionIndex).toBe(0);
+  });
+
+  it('Undo後の履歴位置に応じて塗りつぶし範囲を判定する', async () => {
+    const { painter, store, ctx, fillAt } = await mountBucketPainter();
+
+    store.addAction(closedBrush());
+
+    // 消しゴムで閉じた境界を開く
+    store.addAction(
+      closedBrush({
+        isEraser: true,
+        size: 50,
+        points: [{ x: 60, y: 130 }],
+      })
+    );
+
+    // 消しゴム操作を取り消して閉じた境界に戻す
+    painter.undo();
+
+    expect(store.actionIndex).toBe(0);
+
+    fillAt(90, 130);
+
+    // Undoで取り消された消しゴム操作を境界判定に含めない
+    expect(getPixel(ctx, 90, 130)).toEqual([0, 0, 255, 255]);
+    expect(getPixel(ctx, 200, 200)).toEqual([0, 0, 0, 0]);
+    expect(getPixel(ctx, 60, 130)).toEqual([255, 0, 0, 255]);
+
+    // 新しいバケツ操作によってRedo履歴が破棄される
+    expect(store.actions).toHaveLength(2);
+    expect(store.actions[1].type).toBe('bucket');
+
+    // バケツ操作自体もUndo・Redoできる
+    painter.undo();
+
+    expect(getPixel(ctx, 90, 130)).toEqual([0, 0, 0, 0]);
+
+    painter.redo();
+
+    expect(getPixel(ctx, 90, 130)).toEqual([0, 0, 255, 255]);
+    expect(getPixel(ctx, 200, 200)).toEqual([0, 0, 0, 0]);
   });
 });
