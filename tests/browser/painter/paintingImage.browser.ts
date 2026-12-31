@@ -4,7 +4,7 @@ import { createPinia, setActivePinia } from 'pinia';
 import { usePainter } from '@/composables/painter/usePainter';
 import { usePainterStore } from '@/stores/usePainterStore';
 import { useSparkEffect } from '@/effects/useSparkEffect';
-import { queuePainterSave } from '@/utils/painterPersistence';
+import { loadPainter, queuePainterSave } from '@/utils/painterPersistence';
 import type { BrushAction, BrushType, Color } from '@/types/painter';
 import { useColorStore } from '@/stores/useColorStore';
 
@@ -449,4 +449,408 @@ describe('サムネイル・保存画像の生成', () => {
     expect(getPixel(ctx, 90, 130)).toEqual([0, 0, 255, 255]);
     expect(getPixel(ctx, 200, 200)).toEqual([0, 0, 0, 0]);
   });
+
+  it('履歴圧縮されたブラシも自由描画の境界として認識する', async () => {
+    const { painter, store, ctx, fillAt } = await mountBucketPainter();
+
+    const first = closedBrush();
+
+    store.addAction(first);
+
+    // 別の領域に100件の描画を追加し、閉じた図形を確定画像に移す。
+    for (let i = 0; i < 100; i++) {
+      store.addAction(brush(500));
+    }
+
+    expect(store.actions).toHaveLength(100);
+    expect(store.actions).not.toContainEqual(first);
+
+    expect(store.getBaseSnapshot()).not.toBeNull();
+    expect(store.getBaseBoundarySnapshot()).not.toBeNull();
+    expect(store.getBaseBrushColorSnapshot()).not.toBeNull();
+
+    // 圧縮済みのブラシの境界上では操作しない。
+    const actionsBefore = store.actions;
+
+    fillAt(60, 130);
+
+    expect(store.actions).toBe(actionsBefore);
+
+    // 圧縮済みの図形の内側を塗りつぶす。
+    fillAt(90, 130);
+
+    expect(getPixel(ctx, 90, 130)).toEqual([0, 0, 255, 255]);
+    expect(getPixel(ctx, 60, 130)).toEqual([255, 0, 0, 255]);
+    expect(getPixel(ctx, 200, 200)).toEqual([0, 0, 0, 0]);
+
+    // バケツ操作のUndoでも圧縮済みのブラシは保持する。
+    painter.undo();
+
+    expect(getPixel(ctx, 90, 130)).toEqual([0, 0, 0, 0]);
+    expect(getPixel(ctx, 60, 130)).toEqual([255, 0, 0, 255]);
+
+    painter.redo();
+
+    expect(getPixel(ctx, 90, 130)).toEqual([0, 0, 255, 255]);
+    expect(getPixel(ctx, 200, 200)).toEqual([0, 0, 0, 0]);
+
+    // 保存画像にも確定画像とバケツ操作を反映する。
+    const result = await decodePainting(painter.createSaveImage());
+
+    expect(getPixel(result.ctx, 90, 130)).toEqual([0, 0, 255, 255]);
+    expect(getPixel(result.ctx, 60, 130)).toEqual([255, 0, 0, 255]);
+    expect(getPixel(result.ctx, 200, 200)).toEqual(WHITE);
+  });
+
+  it('ブラシとバケツを履歴圧縮しても半透明の縁を正しく塗り直せる', async () => {
+    const { store, ctx, fillAt } = await mountBucketPainter();
+
+    const color: Color = {
+      r: 255,
+      g: 0,
+      b: 0,
+      a: 0.5,
+    };
+
+    // 小数座標を使用し、アンチエイリアスのある境界を生成する。
+    const first = closedBrush({
+      color,
+      points: [
+        { x: 60.25, y: 100.25 },
+        { x: 120.25, y: 100.25 },
+        { x: 120.25, y: 160.25 },
+        { x: 60.25, y: 160.25 },
+        { x: 60.25, y: 100.25 },
+      ],
+    });
+
+    store.addAction(first);
+
+    // 最初は異なる半透明色で塗りつぶす。
+    fillAt(90, 130, {
+      r: 0,
+      g: 0,
+      b: 255,
+      a: 0.5,
+    });
+
+    const original = store.actions[store.actionIndex];
+
+    if (original.type !== 'bucket' || !original.fillArea) {
+      throw new Error('塗りつぶし範囲の取得に失敗しました');
+    }
+
+    expect(original.fillArea.fringeSpans?.length).toBeGreaterThan(0);
+
+    // ブラシと最初のバケツ操作を両方とも確定画像へ移す。
+    for (let i = 0; i < 100; i++) {
+      store.addAction(brush(500));
+    }
+
+    expect(store.actions).toHaveLength(100);
+    expect(store.actions.every((action) => action.type === 'brush')).toBe(true);
+    expect(store.actions).not.toContainEqual(first);
+
+    // 元のブラシと同じ半透明色で塗り直す。
+    fillAt(90, 130, color);
+
+    const current = store.actions[store.actionIndex];
+
+    if (current.type !== 'bucket' || !current.fillArea) {
+      throw new Error('塗りつぶし範囲の取得に失敗しました');
+    }
+
+    // 圧縮前と同じ境界・ブラシ色・被覆率を取得できる。
+    expect(current.fillArea).toEqual(original.fillArea);
+
+    const fillPixel = getPixel(ctx, 90, 130);
+
+    expect(fillPixel).toEqual([255, 0, 0, 128]);
+
+    // すべての縁補完ピクセルを確認する。
+    for (const span of current.fillArea.fringeSpans ?? []) {
+      for (let i = 0; i < span.width; i++) {
+        const [r, g, b, a] = getPixel(ctx, span.x + i, span.y);
+
+        // 以前の青色が残らないことを確認する。
+        expect(r).toBe(255);
+        expect(g).toBe(0);
+        expect(b).toBe(0);
+
+        // 半透明の境目が濃くならないことを確認する。
+        expect(Math.abs(a - fillPixel[3])).toBeLessThanOrEqual(2);
+      }
+    }
+
+    // 背景には色が漏れない。
+    expect(getPixel(ctx, 200, 200)).toEqual([0, 0, 0, 0]);
+  });
+
+  it('圧縮済みのブラシの境界にも消しゴム操作を反映する', async () => {
+    const { painter, store, ctx, fillAt } = await mountBucketPainter();
+
+    store.addAction(closedBrush());
+
+    // 閉じた図形を確定画像へ移す。
+    for (let i = 0; i < 100; i++) {
+      store.addAction(brush(500));
+    }
+
+    expect(store.actions).toHaveLength(100);
+    expect(store.getBaseBoundarySnapshot()).not.toBeNull();
+
+    // 圧縮済みの図形の左側を消して境界を開く。
+    store.addAction(
+      closedBrush({
+        isEraser: true,
+        size: 50,
+        points: [{ x: 60, y: 130 }],
+      })
+    );
+
+    painter.refreshScene();
+
+    expect(getPixel(ctx, 60, 130)).toEqual([0, 0, 0, 0]);
+
+    // Undoで圧縮済みの境界が復元される。
+    painter.undo();
+
+    expect(getPixel(ctx, 60, 130)).toEqual([255, 0, 0, 255]);
+
+    // Redoで再び境界が開く。
+    painter.redo();
+
+    expect(getPixel(ctx, 60, 130)).toEqual([0, 0, 0, 0]);
+
+    fillAt(90, 130);
+
+    // 境界が開いているため背景にも塗りつぶしが広がる。
+    expect(getPixel(ctx, 90, 130)).toEqual([0, 0, 255, 255]);
+    expect(getPixel(ctx, 60, 130)).toEqual([0, 0, 255, 255]);
+    expect(getPixel(ctx, 200, 200)).toEqual([0, 0, 255, 255]);
+
+    // 消していないブラシは維持する。
+    expect(getPixel(ctx, 120, 130)).toEqual([255, 0, 0, 255]);
+
+    // 線画で区切られた別の領域には影響しない。
+    expect(getPixel(ctx, 600, 200)).toEqual([0, 0, 0, 0]);
+  });
+
+  it('圧縮済みの描画をIndexedDBから復元しても半透明の縁を正しく塗り直せる', async () => {
+    // このテストだけ実際の永続化処理を利用する。
+    const persistence = await vi.importActual<
+      typeof import('@/utils/painterPersistence')
+    >('@/utils/painterPersistence');
+
+    // 他のテストと保存先が重ならないようにする。
+    const open = indexedDB.open.bind(indexedDB);
+
+    const openSpy = vi
+      .spyOn(indexedDB, 'open')
+      .mockImplementation((name, version) =>
+        open(`${name}-restore-browser-test`, version)
+      );
+
+    try {
+      const { painter, store, ctx, fillAt } = await mountBucketPainter();
+
+      const color: Color = {
+        r: 255,
+        g: 0,
+        b: 0,
+        a: 0.5,
+      };
+
+      store.addAction(
+        closedBrush({
+          color,
+          points: [
+            { x: 60.25, y: 100.25 },
+            { x: 120.25, y: 100.25 },
+            { x: 120.25, y: 160.25 },
+            { x: 60.25, y: 160.25 },
+            { x: 60.25, y: 100.25 },
+          ],
+        })
+      );
+
+      // 異なる半透明色で塗りつぶす。
+      fillAt(90, 130, {
+        r: 0,
+        g: 0,
+        b: 255,
+        a: 0.5,
+      });
+
+      const original = store.actions[store.actionIndex];
+
+      if (original.type !== 'bucket' || !original.fillArea) {
+        throw new Error('塗りつぶし範囲の取得に失敗しました');
+      }
+
+      expect(original.fillArea.fringeSpans?.length).toBeGreaterThan(0);
+
+      // ブラシとバケツ操作を両方とも確定画像へ移す。
+      for (let i = 0; i < 100; i++) {
+        store.addAction(brush(500));
+      }
+
+      expect(store.actions).toHaveLength(100);
+      expect(store.actions.every((action) => action.type === 'brush')).toBe(
+        true
+      );
+
+      painter.refreshScene();
+
+      const before = ctx.getImageData(0, 0, WIDTH, HEIGHT).data;
+
+      // Storeが保存処理へ渡したデータを取得する。
+      store.save();
+
+      const state = vi.mocked(queuePainterSave).mock.lastCall?.[0];
+
+      if (!state) {
+        throw new Error('保存データの取得に失敗しました');
+      }
+
+      // 実際のIndexedDBへ保存する。
+      persistence.queuePainterSave(state);
+
+      const saved = await persistence.loadPainter();
+
+      expect(saved).not.toBeNull();
+
+      // 実際のImageDataとして復元されることを確認する。
+      expect(saved?.base).toBeInstanceOf(ImageData);
+      expect(saved?.baseBoundary).toBeInstanceOf(ImageData);
+      expect(saved?.baseBrushColor).toBeInstanceOf(ImageData);
+
+      expect(saved?.base?.data).toEqual(state.base?.data);
+      expect(saved?.baseBoundary?.data).toEqual(state.baseBoundary?.data);
+      expect(saved?.baseBrushColor?.data).toEqual(state.baseBrushColor?.data);
+
+      // 現在のアプリを破棄する。
+      cleanup?.();
+      cleanup = undefined;
+
+      // 新しいStoreの初期化時に実際の保存データを読み込む。
+      vi.mocked(loadPainter).mockImplementationOnce(persistence.loadPainter);
+
+      const restored = await mountBucketPainter();
+
+      expect(restored.store).not.toBe(store);
+      expect(restored.store.actions).toHaveLength(100);
+      expect(restored.store.actionIndex).toBe(99);
+
+      // 復元直後の描画内容が保存前と一致する。
+      expect(restored.ctx.getImageData(0, 0, WIDTH, HEIGHT).data).toEqual(
+        before
+      );
+
+      // 元のブラシと同じ半透明色で塗り直す。
+      restored.fillAt(90, 130, color);
+
+      const current = restored.store.actions[restored.store.actionIndex];
+
+      if (current.type !== 'bucket' || !current.fillArea) {
+        throw new Error('塗りつぶし範囲の取得に失敗しました');
+      }
+
+      // 復元後も元の境界・ブラシ色・被覆率を維持する。
+      expect(current.fillArea).toEqual(original.fillArea);
+
+      expect(getPixel(restored.ctx, 90, 130)).toEqual([255, 0, 0, 128]);
+
+      // 半透明の縁が濃くならず、以前の青色も残らない。
+      for (const span of current.fillArea.fringeSpans ?? []) {
+        for (let i = 0; i < span.width; i++) {
+          const [r, g, b, a] = getPixel(restored.ctx, span.x + i, span.y);
+
+          expect(r).toBe(255);
+          expect(g).toBe(0);
+          expect(b).toBe(0);
+          expect(Math.abs(a - 128)).toBeLessThanOrEqual(2);
+        }
+      }
+
+      expect(getPixel(restored.ctx, 200, 200)).toEqual([0, 0, 0, 0]);
+
+      // 塗り直しをUndoすると圧縮済みのバケツ色に戻る。
+      restored.painter.undo();
+
+      expect(getPixel(restored.ctx, 90, 130)).toEqual([0, 0, 255, 128]);
+
+      restored.painter.redo();
+
+      expect(getPixel(restored.ctx, 90, 130)).toEqual([255, 0, 0, 128]);
+    } finally {
+      // テスト用の保存データを初期化する。
+      persistence.queuePainterSave({
+        actions: [],
+        actionIndex: -1,
+        base: null,
+        baseBoundary: null,
+        baseBrushColor: null,
+        scene: null,
+      });
+
+      await persistence.loadPainter();
+
+      openSpy.mockRestore();
+    }
+  });
+
+  it.each(['旧保存形式', '画像サイズ不一致'])(
+    '%sでも既存の確定画像を維持して自由描画を利用できる',
+    async (format) => {
+      const { ctx: baseCtx } = createCanvas();
+
+      baseCtx.fillStyle = '#ff0000';
+      baseCtx.fillRect(240, 240, 20, 20);
+
+      const base = baseCtx.getImageData(0, 0, WIDTH, HEIGHT);
+
+      vi.mocked(loadPainter).mockResolvedValueOnce({
+        actions: [],
+        actionIndex: -1,
+        base,
+        scene: {
+          key: 'pc:test',
+          width: WIDTH,
+          height: HEIGHT,
+        },
+        ...(format === '画像サイズ不一致'
+          ? {
+              baseBoundary: new ImageData(1, 1),
+              baseBrushColor: new ImageData(WIDTH, HEIGHT),
+            }
+          : {}),
+      });
+
+      const { store, ctx, fillAt } = await mountBucketPainter();
+
+      // 既存の確定画像は維持する。
+      expect(store.getBaseSnapshot()).toBe(base);
+
+      expect(getPixel(ctx, 250, 250)).toEqual([255, 0, 0, 255]);
+
+      // 不足・不整合のあるブラシ関連データは使用しない。
+      expect(store.getBaseBoundarySnapshot()).toBeNull();
+      expect(store.getBaseBrushColorSnapshot()).toBeNull();
+
+      // 復元後に描いたブラシは境界として利用できる。
+      store.addAction(closedBrush());
+
+      fillAt(90, 130);
+
+      expect(getPixel(ctx, 90, 130)).toEqual([0, 0, 255, 255]);
+
+      expect(getPixel(ctx, 60, 130)).toEqual([255, 0, 0, 255]);
+
+      expect(getPixel(ctx, 200, 200)).toEqual([0, 0, 0, 0]);
+
+      // 新しいバケツ操作で既存画像が失われない。
+      expect(getPixel(ctx, 250, 250)).toEqual([255, 0, 0, 255]);
+    }
+  );
 });

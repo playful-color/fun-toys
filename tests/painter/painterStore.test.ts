@@ -104,9 +104,18 @@ describe('描画履歴の管理', () => {
     } as ImageData;
   }
 
+  // 3種類の確定画像データを生成する。
+  function createSnapshots() {
+    return {
+      base: createSnapshot(),
+      baseBoundary: createSnapshot(),
+      baseBrushColor: createSnapshot(),
+    };
+  }
+
   it('100件までは確定画像への変換を行わない', () => {
     const store = usePainterStore();
-    const compactor = vi.fn(() => createSnapshot());
+    const compactor = vi.fn(() => createSnapshots());
 
     store.setCompactor(compactor);
 
@@ -117,13 +126,16 @@ describe('描画履歴の管理', () => {
     expect(store.actions).toHaveLength(100);
     expect(store.actionIndex).toBe(99);
     expect(compactor).not.toHaveBeenCalled();
+
     expect(store.getBaseSnapshot()).toBeNull();
+    expect(store.getBaseBoundarySnapshot()).toBeNull();
+    expect(store.getBaseBrushColorSnapshot()).toBeNull();
   });
 
   it('101件目の描画で最も古い操作を確定画像に移す', () => {
     const store = usePainterStore();
-    const snapshot = createSnapshot();
-    const compactor = vi.fn(() => snapshot);
+    const snapshots = createSnapshots();
+    const compactor = vi.fn(() => snapshots);
 
     store.setCompactor(compactor);
 
@@ -132,32 +144,46 @@ describe('描画履歴の管理', () => {
     }
 
     expect(compactor).toHaveBeenCalledTimes(1);
-    expect(compactor).toHaveBeenCalledWith(null, [createAction(0)]);
+
+    expect(compactor).toHaveBeenCalledWith(
+      {
+        base: null,
+        baseBoundary: null,
+        baseBrushColor: null,
+      },
+      [createAction(0)]
+    );
 
     expect(store.actions).toHaveLength(100);
     expect(store.actions[0]).toEqual(createAction(1));
     expect(store.actionIndex).toBe(99);
-    expect(store.getBaseSnapshot()).toBe(snapshot);
 
-    // すべてUndoしても確定画像は保持される
+    expect(store.getBaseSnapshot()).toBe(snapshots.base);
+    expect(store.getBaseBoundarySnapshot()).toBe(snapshots.baseBoundary);
+    expect(store.getBaseBrushColorSnapshot()).toBe(snapshots.baseBrushColor);
+
+    // すべてUndoしても3種類の確定画像は保持される。
     for (let i = 0; i < 100; i++) {
       store.undo();
     }
 
     expect(store.actionIndex).toBe(-1);
-    expect(store.getBaseSnapshot()).toBe(snapshot);
+
+    expect(store.getBaseSnapshot()).toBe(snapshots.base);
+    expect(store.getBaseBoundarySnapshot()).toBe(snapshots.baseBoundary);
+    expect(store.getBaseBrushColorSnapshot()).toBe(snapshots.baseBrushColor);
   });
 
   it('確定画像を引き継いで古い描画を追加できる', () => {
     const store = usePainterStore();
 
-    const firstSnapshot = createSnapshot();
-    const secondSnapshot = createSnapshot();
+    const firstSnapshots = createSnapshots();
+    const secondSnapshots = createSnapshots();
 
     const compactor = vi
       .fn()
-      .mockReturnValueOnce(firstSnapshot)
-      .mockReturnValueOnce(secondSnapshot);
+      .mockReturnValueOnce(firstSnapshots)
+      .mockReturnValueOnce(secondSnapshots);
 
     store.setCompactor(compactor);
 
@@ -167,13 +193,18 @@ describe('描画履歴の管理', () => {
 
     expect(compactor).toHaveBeenCalledTimes(2);
 
-    expect(compactor).toHaveBeenLastCalledWith(firstSnapshot, [
+    expect(compactor).toHaveBeenLastCalledWith(firstSnapshots, [
       createAction(1),
     ]);
 
     expect(store.actions).toHaveLength(100);
     expect(store.actions[0]).toEqual(createAction(2));
-    expect(store.getBaseSnapshot()).toBe(secondSnapshot);
+
+    expect(store.getBaseSnapshot()).toBe(secondSnapshots.base);
+    expect(store.getBaseBoundarySnapshot()).toBe(secondSnapshots.baseBoundary);
+    expect(store.getBaseBrushColorSnapshot()).toBe(
+      secondSnapshots.baseBrushColor
+    );
   });
 
   it('確定画像の生成に失敗しても描画履歴を保持する', () => {
@@ -190,6 +221,8 @@ describe('描画履歴の管理', () => {
     expect(store.actionIndex).toBe(100);
     expect(store.actions[0]).toEqual(createAction(0));
     expect(store.getBaseSnapshot()).toBeNull();
+    expect(store.getBaseBoundarySnapshot()).toBeNull();
+    expect(store.getBaseBrushColorSnapshot()).toBeNull();
   });
 
   it('Undo・Redoで新旧のブラシ描画情報が維持される', () => {
@@ -228,5 +261,71 @@ describe('描画履歴の管理', () => {
 
     expect(store.actionIndex).toBe(1);
     expect(store.actions).toEqual([legacyAction, smoothAction]);
+  });
+
+  it('画像データのサイズが一致しない場合は既存画像と履歴を保持する', () => {
+    const store = usePainterStore();
+
+    const firstSnapshots = createSnapshots();
+
+    const invalidSnapshots = {
+      ...createSnapshots(),
+      baseBoundary: {
+        ...createSnapshot(),
+        width: 2,
+        data: new Uint8ClampedArray(8),
+      } as ImageData,
+    };
+
+    const compactor = vi
+      .fn()
+      .mockReturnValueOnce(firstSnapshots)
+      .mockReturnValueOnce(invalidSnapshots);
+
+    store.setCompactor(compactor);
+
+    for (let i = 0; i < 102; i++) {
+      store.addAction(createAction(i));
+    }
+
+    expect(compactor).toHaveBeenCalledTimes(2);
+
+    // 2回目の圧縮に失敗しても履歴を削除しない。
+    expect(store.actions).toHaveLength(101);
+    expect(store.actions[0]).toEqual(createAction(1));
+    expect(store.actionIndex).toBe(100);
+
+    // 1回目に確定した画像データをすべて保持する。
+    expect(store.getBaseSnapshot()).toBe(firstSnapshots.base);
+    expect(store.getBaseBoundarySnapshot()).toBe(firstSnapshots.baseBoundary);
+    expect(store.getBaseBrushColorSnapshot()).toBe(
+      firstSnapshots.baseBrushColor
+    );
+  });
+
+  it('リセット時に3種類の確定画像と描画履歴を削除する', () => {
+    const store = usePainterStore();
+    const snapshots = createSnapshots();
+
+    store.setCompactor(() => snapshots);
+
+    for (let i = 0; i < 101; i++) {
+      store.addAction(createAction(i));
+    }
+
+    expect(store.getBaseSnapshot()).not.toBeNull();
+    expect(store.getBaseBoundarySnapshot()).not.toBeNull();
+    expect(store.getBaseBrushColorSnapshot()).not.toBeNull();
+
+    store.clear();
+
+    expect(store.getBaseSnapshot()).toBeNull();
+    expect(store.getBaseBoundarySnapshot()).toBeNull();
+    expect(store.getBaseBrushColorSnapshot()).toBeNull();
+
+    expect(store.actions).toEqual([]);
+    expect(store.actionIndex).toBe(-1);
+    expect(store.currentAction).toBeNull();
+    expect(store.isPainting).toBe(false);
   });
 });

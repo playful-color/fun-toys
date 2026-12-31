@@ -41,12 +41,29 @@ describe('描画データの保存・復元', () => {
       ],
       actionIndex: 0,
       base: null,
+      baseBoundary: null,
+      baseBrushColor: null,
       scene: {
         key: 'test-character',
         width: 800,
         height: 600,
       },
     };
+  }
+
+  // テスト用の確定画像データを生成する。
+  function createSnapshot(
+    r: number,
+    g: number,
+    b: number,
+    a: number
+  ): ImageData {
+    return {
+      width: 1,
+      height: 1,
+      data: new Uint8ClampedArray([r, g, b, a]),
+      colorSpace: 'srgb',
+    } as ImageData;
   }
 
   it('保存データがない場合はnullを返す', async () => {
@@ -105,6 +122,8 @@ describe('描画データの保存・復元', () => {
       actions: state.actions,
       actionIndex: state.actionIndex,
       base: null,
+      baseBoundary: null,
+      baseBrushColor: null,
     });
 
     // IndexedDBへの保存が完了するまでは旧データを保持
@@ -161,5 +180,120 @@ describe('描画データの保存・復元', () => {
     const persistence = await import('@/utils/painterPersistence');
 
     expect(await persistence.loadPainter()).toEqual(state);
+  });
+
+  it('確定画像・境界データ・ブラシ色データを保存・復元できる', async () => {
+    const { queuePainterSave, loadPainter } =
+      await import('@/utils/painterPersistence');
+
+    const state: SavedPainter = {
+      ...createState(),
+      base: createSnapshot(255, 0, 0, 255),
+      baseBoundary: createSnapshot(0, 0, 0, 128),
+      baseBrushColor: createSnapshot(255, 0, 0, 64),
+    };
+
+    queuePainterSave(state);
+
+    await loadPainter();
+
+    // モジュールを再読み込みして内部状態を初期化する。
+    vi.resetModules();
+
+    const persistence = await import('@/utils/painterPersistence');
+
+    expect(await persistence.loadPainter()).toEqual(state);
+  });
+
+  it('確定画像に変更がない連続保存でもブラシ関連データを保持する', async () => {
+    const { queuePainterSave, loadPainter } =
+      await import('@/utils/painterPersistence');
+
+    const state: SavedPainter = {
+      ...createState(),
+      base: createSnapshot(255, 0, 0, 255),
+      baseBoundary: createSnapshot(0, 0, 0, 128),
+      baseBrushColor: createSnapshot(255, 0, 0, 64),
+    };
+
+    queuePainterSave(state);
+
+    await loadPainter();
+
+    const next: SavedPainter = {
+      ...state,
+      actions: createState(20).actions,
+    };
+
+    queuePainterSave(next);
+
+    await loadPainter();
+
+    vi.resetModules();
+
+    const persistence = await import('@/utils/painterPersistence');
+
+    expect(await persistence.loadPainter()).toEqual(next);
+  });
+
+  it('リセット時に3種類の確定画像データを削除できる', async () => {
+    const { queuePainterSave, loadPainter } =
+      await import('@/utils/painterPersistence');
+
+    queuePainterSave({
+      ...createState(),
+      base: createSnapshot(255, 0, 0, 255),
+      baseBoundary: createSnapshot(0, 0, 0, 128),
+      baseBrushColor: createSnapshot(255, 0, 0, 64),
+    });
+
+    await loadPainter();
+
+    const cleared: SavedPainter = {
+      actions: [],
+      actionIndex: -1,
+      base: null,
+      baseBoundary: null,
+      baseBrushColor: null,
+      scene: null,
+    };
+
+    queuePainterSave(cleared);
+
+    await loadPainter();
+
+    vi.resetModules();
+
+    const persistence = await import('@/utils/painterPersistence');
+
+    expect(await persistence.loadPainter()).toEqual(cleared);
+  });
+
+  it('ブラシ関連データが存在しない旧保存形式を復元できる', async () => {
+    const { queuePainterSave, loadPainter } =
+      await import('@/utils/painterPersistence');
+
+    const state = createState();
+
+    const legacy: SavedPainter = {
+      actions: state.actions,
+      actionIndex: state.actionIndex,
+      base: createSnapshot(255, 0, 0, 255),
+      scene: state.scene,
+    };
+
+    queuePainterSave(legacy);
+
+    await loadPainter();
+
+    vi.resetModules();
+
+    const persistence = await import('@/utils/painterPersistence');
+
+    expect(await persistence.loadPainter()).toEqual({
+      ...legacy,
+      baseBoundary: null,
+      baseBrushColor: null,
+    });
   });
 });

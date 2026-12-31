@@ -13,6 +13,8 @@
  * - サムネイル・保存画像は基準座標の描画内容と線画を合成し、
  *   現在の描画状態や保存データを変更しない。
  * - 線画の外側では自由描画の境界を考慮したバケツ操作を行う。
+ * - 履歴圧縮時は確定画像・境界判定用データ・ブラシ色データを同時に生成する。
+ * - 自由描画の領域判定では確定済みのブラシ関連データも利用する。
  *
  * TODO:
  * - 描画状態の管理方法の整理。
@@ -106,7 +108,33 @@ export function usePainter({
       renderConfirmed: redrawPaint,
     });
 
-  painterStore.setCompactor(compact);
+  // 確定画像とブラシ関連の画像データを同じ履歴位置で生成する。
+  painterStore.setCompactor((snapshots, oldActions) => {
+    const base = compact(snapshots.base, oldActions);
+
+    if (!base) return null;
+
+    const baseBoundary = bucket.createBrushBoundarySnapshot(
+      oldActions,
+      snapshots.baseBoundary
+    );
+
+    if (!baseBoundary) return null;
+
+    const baseBrushColor = bucket.createBrushColorSnapshot(
+      oldActions,
+      snapshots.baseBrushColor
+    );
+
+    if (!baseBrushColor) return null;
+
+    return {
+      base,
+      baseBoundary,
+      baseBrushColor,
+    };
+  });
+
   let sceneReady = false;
 
   /** 確定した塗りつぶし範囲と縁補完データが一致するか判定する。 */
@@ -179,7 +207,12 @@ export function usePainter({
         painterStore.actionIndex + 1
       );
 
-      const area = bucket.createFreeDrawingFillArea(point, actions);
+      const area = bucket.createFreeDrawingFillArea(
+        point,
+        actions,
+        painterStore.getBaseBoundarySnapshot(),
+        painterStore.getBaseBrushColorSnapshot()
+      );
 
       // ブラシの境界上では操作しない。
       if (!area) return;
