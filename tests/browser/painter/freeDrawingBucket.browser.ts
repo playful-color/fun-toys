@@ -927,4 +927,160 @@ describe('自由描画のバケツ塗り', () => {
     // 背景側には色が漏れない。
     expect(getPixel(ctx, 16, 26)).toEqual([0, 0, 0, 0]);
   });
+
+  it.each([
+    { scale: 0.75, panX: 0.35, panY: 0.45, opacity: 1 },
+    { scale: 1.25, panX: -5.35, panY: -5.45, opacity: 1 },
+    { scale: 2.4, panX: -40.35, panY: -40.45, opacity: 1 },
+    { scale: 0.75, panX: 0.35, panY: 0.45, opacity: 0.5 },
+    { scale: 1.25, panX: -5.35, panY: -5.45, opacity: 0.5 },
+    { scale: 2.4, panX: -40.35, panY: -40.45, opacity: 0.5 },
+  ])(
+    '倍率$scale・不透明度$opacityでもブラシとバケツの境目に隙間ができない',
+    async ({ scale, panX, panY, opacity }) => {
+      const { ctx, bucket } = await createBoundaryContext();
+
+      const color = {
+        r: 255,
+        g: 0,
+        b: 0,
+        a: opacity,
+      };
+
+      const brush = createBrushAction({
+        color,
+        points: [
+          { x: 20.25, y: 20.25 },
+          { x: 32.25, y: 20.25 },
+          { x: 32.25, y: 32.25 },
+          { x: 20.25, y: 32.25 },
+          { x: 20.25, y: 20.25 },
+        ],
+      });
+
+      const point = { x: 26, y: 26 };
+
+      const area = bucket.createFreeDrawingFillArea(point, [brush]);
+
+      expect(area).not.toBeNull();
+      expect(area?.fringeSpans?.length).toBeGreaterThan(0);
+
+      // 小数倍率・小数座標での再描画を再現する。
+      ctx.setTransform(scale, 0, 0, scale, panX, panY);
+
+      drawAction(ctx, brush);
+
+      drawAction(
+        ctx,
+        createAction({
+          startPoint: point,
+          fillArea: area!,
+          fillColor: color,
+        }),
+        bucket.drawBucket
+      );
+
+      const expectedAlpha = Math.round(opacity * 255);
+
+      // ブラシの中心線から図形の内側までを検証する。
+      // 外周のアンチエイリアスは検証対象に含めない。
+      const left = Math.ceil(20.25 * scale + panX);
+      const right = Math.floor(32.25 * scale + panX);
+      const top = Math.ceil(20.25 * scale + panY);
+      const bottom = Math.floor(32.25 * scale + panY);
+
+      for (let y = top; y < bottom; y++) {
+        for (let x = left; x < right; x++) {
+          const alpha = getPixel(ctx, x, y)[3];
+
+          // 隙間や不自然な不透明度の変化を検出する。
+          expect(
+            Math.abs(alpha - expectedAlpha),
+            `座標(${x}, ${y}): alpha=${alpha}`
+          ).toBeLessThanOrEqual(2);
+        }
+      }
+    }
+  );
+
+  it.each([
+    { scale: 1, panX: 0, panY: 0 },
+    { scale: 1, panX: 0.35, panY: 0.45 },
+    { scale: 0.75, panX: 0.35, panY: 0.45 },
+    { scale: 1.25, panX: -5.35, panY: -5.45 },
+    { scale: 2.4, panX: -43.35, panY: -43.45 },
+  ])(
+    '細いブラシで描いた楕円の境界に隙間ができない %j',
+    async ({ scale, panX, panY }) => {
+      const { ctx, bucket } = await createBoundaryContext();
+
+      const color = {
+        r: 165,
+        g: 120,
+        b: 245,
+        a: 0.5,
+      };
+
+      const center = { x: 26.25, y: 26.25 };
+      const rx = 8;
+      const ry = 6;
+
+      // 細いブラシで閉じた楕円を描く。
+      const points = Array.from({ length: 121 }, (_, i) => {
+        const angle = (i / 120) * Math.PI * 2;
+
+        return {
+          x: center.x + Math.cos(angle) * rx,
+          y: center.y + Math.sin(angle) * ry,
+        };
+      });
+
+      const brush = createBrushAction({
+        size: 5,
+        color,
+        points,
+      });
+
+      const area = bucket.createFreeDrawingFillArea(center, [brush]);
+
+      expect(area).not.toBeNull();
+      expect(area?.fringeSpans?.length).toBeGreaterThan(0);
+
+      ctx.setTransform(scale, 0, 0, scale, panX, panY);
+
+      drawAction(ctx, brush);
+
+      drawAction(
+        ctx,
+        createAction({
+          startPoint: center,
+          fillArea: area!,
+          fillColor: color,
+        }),
+        bucket.drawBucket
+      );
+
+      const expectedAlpha = Math.round(color.a * 255);
+
+      // 楕円の中心線より内側の全ピクセルを検証する。
+      for (let y = 0; y < ctx.canvas.height; y++) {
+        for (let x = 0; x < ctx.canvas.width; x++) {
+          const wx = (x + 0.5 - panX) / scale;
+          const wy = (y + 0.5 - panY) / scale;
+
+          const distance =
+            ((wx - center.x) / rx) ** 2 + ((wy - center.y) / ry) ** 2;
+
+          if (distance > 1) continue;
+
+          const alpha = getPixel(ctx, x, y)[3];
+
+          expect(
+            Math.abs(alpha - expectedAlpha),
+            `座標(${x}, ${y}): alpha=${alpha}`
+          ).toBeLessThanOrEqual(2);
+        }
+      }
+    }
+  );
 });

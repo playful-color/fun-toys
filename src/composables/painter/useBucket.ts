@@ -17,6 +17,7 @@
  * - 縁補完ではバケツ色の上に元のブラシ色を合成する。
  * - 塗り直し時も以前のバケツ色を残さず置換する。
  * - 縁補完ではブラシの被覆率を考慮し、半透明色の境目が濃くなるのを防ぐ。
+ * - 変形表示時は通常領域・縁・接続部分を同じピクセルマスクで置換する。
  */
 
 import type { Ref } from 'vue';
@@ -36,6 +37,7 @@ import {
   createFreeDrawingBucketRegions,
   createBucketFillArea,
   createBrushFringeSpans,
+  createBrushJoinSpans,
 } from '@/utils/freeDrawingBucket';
 import { drawAction } from '@/utils/drawAction';
 
@@ -182,6 +184,29 @@ export function useBucket({ paintCanvasRef, characters }: UseBucketParams) {
     ctx.restore();
   }
 
+  /** 元のブラシ色とバケツ色を被覆率に応じて合成する。 */
+  function writeFringePixel(
+    data: Uint8ClampedArray,
+    index: number,
+    span: BucketFillFringeSpan,
+    i: number,
+    color: Color
+  ): void {
+    const source = i * 4;
+    const brushAlpha = span.brushRgba[source + 3] / 255;
+    const coverage = Math.max(
+      brushAlpha,
+      (span.brushCoverage?.[i] ?? span.brushRgba[source + 3]) / 255
+    );
+    const bucketAlpha = color.a * (1 - coverage);
+    const alpha = brushAlpha + bucketAlpha;
+    if (alpha === 0) return;
+    data[index] = Math.round((span.brushRgba[source] * brushAlpha + color.r * bucketAlpha) / alpha);
+    data[index + 1] = Math.round((span.brushRgba[source + 1] * brushAlpha + color.g * bucketAlpha) / alpha);
+    data[index + 2] = Math.round((span.brushRgba[source + 2] * brushAlpha + color.b * bucketAlpha) / alpha);
+    data[index + 3] = Math.round(alpha * 255);
+  }
+
   /** ブラシの半透明の縁にバケツ色を補完する。 */
   function drawBrushFringe(
     ctx: CanvasRenderingContext2D,
@@ -229,43 +254,10 @@ export function useBucket({ paintCanvasRef, characters }: UseBucketParams) {
     // バケツ色の上に元のブラシ色を合成する。
     for (const span of spans) {
       for (let i = 0; i < span.width; i++) {
-        const source = i * 4;
-
-        const brushAlpha = span.brushRgba[source + 3] / 255;
-
-        // ブラシ自体の不透明度と被覆率を区別する。
-        // 被覆率を持たない旧データは従来の合成方式を維持する。
-        const coverage = Math.max(
-          brushAlpha,
-          (span.brushCoverage?.[i] ?? span.brushRgba[source + 3]) / 255
-        );
-
-        // ブラシが覆っていない割合にバケツ色を補完する。
-        const bucketAlpha = color.a * (1 - coverage);
-
-        const alpha = brushAlpha + bucketAlpha;
-
-        if (alpha === 0) continue;
-
         const x = span.x + i - bounds.x;
         const y = span.y - bounds.y;
         const index = (y * bounds.width + x) * 4;
-
-        image.data[index] = Math.round(
-          (span.brushRgba[source] * brushAlpha + color.r * bucketAlpha) / alpha
-        );
-
-        image.data[index + 1] = Math.round(
-          (span.brushRgba[source + 1] * brushAlpha + color.g * bucketAlpha) /
-            alpha
-        );
-
-        image.data[index + 2] = Math.round(
-          (span.brushRgba[source + 2] * brushAlpha + color.b * bucketAlpha) /
-            alpha
-        );
-
-        image.data[index + 3] = Math.round(alpha * 255);
+        writeFringePixel(image.data, index, span, i, color);
       }
     }
 
@@ -281,6 +273,78 @@ export function useBucket({ paintCanvasRef, characters }: UseBucketParams) {
     ctx.drawImage(canvas, bounds.x, bounds.y);
 
     ctx.restore();
+  }
+
+  /** バケツ操作に関係する範囲だけを、同じサンプリングで置換する。 */
+  function drawTransformedFill(
+    ctx: CanvasRenderingContext2D,
+    area: BucketFillArea,
+    color: Color
+  ): boolean {
+    const fringe = area.fringeSpans ?? [];
+    const joins = area.joinSpans ?? [];
+    const allSpans = [...area.spans, ...fringe, ...joins];
+    if (!allSpans.length) return true;
+
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const span of allSpans) {
+      minX = Math.min(minX, span.x);
+      minY = Math.min(minY, span.y);
+      maxX = Math.max(maxX, span.x + span.width);
+      maxY = Math.max(maxY, span.y + 1);
+    }
+    // drawImageの外周に透明な余白を設ける。
+    minX--; minY--; maxX++; maxY++;
+    const width = maxX - minX;
+    const height = maxY - minY;
+    const patch = document.createElement('canvas');
+    const mask = document.createElement('canvas');
+    patch.width = mask.width = width;
+    patch.height = mask.height = height;
+    const patchCtx = patch.getContext('2d');
+    const maskCtx = mask.getContext('2d');
+    if (!patchCtx || !maskCtx) return false;
+
+    const image = new ImageData(width, height);
+    const alpha = Math.round(color.a * 255);
+    const offset = (x: number, y: number) => ((y - minY) * width + x - minX) * 4;
+
+    maskCtx.fillStyle = '#ffffff';
+    for (const span of allSpans) {
+      maskCtx.fillRect(span.x - minX, span.y - minY, span.width, 1);
+    }
+    for (const span of joins) {
+      image.data.set(span.rgba, offset(span.x, span.y));
+    }
+    for (const span of area.spans) {
+      for (let i = 0; i < span.width; i++) {
+        const index = offset(span.x + i, span.y);
+        image.data[index] = color.r;
+        image.data[index + 1] = color.g;
+        image.data[index + 2] = color.b;
+        image.data[index + 3] = alpha;
+      }
+    }
+    for (const span of fringe) {
+      for (let i = 0; i < span.width; i++) {
+        writeFringePixel(image.data, offset(span.x + i, span.y), span, i, color);
+      }
+    }
+    patchCtx.putImageData(image, 0, 0);
+
+    ctx.save();
+    ctx.imageSmoothingEnabled = false;
+    ctx.globalAlpha = 1;
+    // 同じ画像変換で消去と描画を行い、別々のパスによる隙間を防ぐ。
+    ctx.globalCompositeOperation = 'destination-out';
+    ctx.drawImage(mask, minX, minY);
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.drawImage(patch, minX, minY);
+    ctx.restore();
+    return true;
   }
 
   /** drawAction から呼ぶ描画専用 API。現在の transform をそのまま利用。 */
@@ -302,10 +366,6 @@ export function useBucket({ paintCanvasRef, characters }: UseBucketParams) {
     ctx.save();
     ctx.globalCompositeOperation = 'source-over';
     ctx.globalAlpha = 1;
-    // 半透明の色でも以前のブラシ・バケツ色を残さず置換する。
-    if (a < 1) {
-      clearRegion(ctx, region);
-    }
     const fillColor: Color = {
       r: channel(color.r),
       g: channel(color.g),
@@ -313,6 +373,18 @@ export function useBucket({ paintCanvasRef, characters }: UseBucketParams) {
       a,
     };
 
+    const transform = ctx.getTransform();
+    const transformed =
+      transform.a !== 1 || transform.d !== 1 ||
+      transform.b !== 0 || transform.c !== 0 ||
+      !Number.isInteger(transform.e) || !Number.isInteger(transform.f);
+    if (fillArea && transformed && drawTransformedFill(ctx, fillArea, fillColor)) {
+      ctx.restore();
+      return;
+    }
+
+    // 基準座標・旧バケツでは既存の描画方式を維持する。
+    if (a < 1) clearRegion(ctx, region);
     if (a > 0) {
       ctx.fillStyle = rgbaToString(fillColor);
       ctx.fill(region.path);
@@ -407,7 +479,8 @@ export function useBucket({ paintCanvasRef, characters }: UseBucketParams) {
     point: Point,
     actions: PaintAction[],
     baseBoundary: ImageData | null = null,
-    baseBrushColor: ImageData | null = null
+    baseBrushColor: ImageData | null = null,
+    basePaint: ImageData | null = null
   ): BucketFillArea | null {
     const engine = getRegions();
 
@@ -438,8 +511,32 @@ export function useBucket({ paintCanvasRef, characters }: UseBucketParams) {
 
     if (!brushColor) return null;
 
+    const joins = createBrushJoinSpans(combined, point, boundary, fringeSpans);
+    // 接続部分はブラシ色だけでなく、以前の塗りも含めた元の描画を保持する。
+    let originalPaint = brushColor;
+    if (joins.length && (basePaint || actions.some((action) => action.type === 'bucket'))) {
+      const canvas = document.createElement('canvas');
+      canvas.width = boundary.width;
+      canvas.height = boundary.height;
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      if (!ctx) return null;
+      if (basePaint) ctx.putImageData(basePaint, 0, 0);
+      else if (baseBrushColor) ctx.putImageData(baseBrushColor, 0, 0);
+      for (const action of actions) drawAction(ctx, action, drawBucket);
+      originalPaint = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    }
+
     return {
       ...area,
+      ...(joins.length ? {
+        joinSpans: joins.map((span) => {
+          const start = (span.y * originalPaint.width + span.x) * 4;
+          return {
+            ...span,
+            rgba: Array.from(originalPaint.data.subarray(start, start + span.width * 4)),
+          };
+        }),
+      } : {}),
       fringeSpans: fringeSpans.map((span) => {
         const start = (span.y * brushColor.width + span.x) * 4;
 

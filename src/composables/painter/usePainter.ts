@@ -164,6 +164,23 @@ export function usePainter({
       return false;
     }
 
+    const firstJoins = first.joinSpans ?? [];
+    const secondJoins = second.joinSpans ?? [];
+    if (
+      firstJoins.length !== secondJoins.length ||
+      !firstJoins.every((span, index) => {
+        const other = secondJoins[index];
+        return (
+          span.x === other.x &&
+          span.y === other.y &&
+          span.width === other.width &&
+          span.rgba.length === other.rgba.length &&
+          span.rgba.every((value, i) => value === other.rgba[i])
+        );
+      })
+    )
+      return false;
+
     return firstFringe.every((span, index) => {
       const other = secondFringe[index];
 
@@ -211,7 +228,8 @@ export function usePainter({
         point,
         actions,
         painterStore.getBaseBoundarySnapshot(),
-        painterStore.getBaseBrushColorSnapshot()
+        painterStore.getBaseBrushColorSnapshot(),
+        painterStore.getBaseSnapshot()
       );
 
       // ブラシの境界上では操作しない。

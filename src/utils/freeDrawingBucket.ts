@@ -12,6 +12,7 @@
  * - 塗りつぶし領域を横方向の連続したピクセル範囲として取得する。
  * - ブラシの半透明の縁は通常の塗りつぶし範囲と分けて取得する。
  * - 複数の領域に接する縁は補完対象外とし、色の漏れを防ぐ。
+ * - 斜め方向に接する縁も補完し、角の補完漏れを防ぐ。
  */
 
 import { createBucketRegions } from '@/utils/bucketRegions';
@@ -144,6 +145,10 @@ export function createBrushFringeSpans(
       regions.getRegionAt({ x: x + 1, y }),
       regions.getRegionAt({ x, y: y - 1 }),
       regions.getRegionAt({ x, y: y + 1 }),
+      regions.getRegionAt({ x: x - 1, y: y - 1 }),
+      regions.getRegionAt({ x: x + 1, y: y - 1 }),
+      regions.getRegionAt({ x: x - 1, y: y + 1 }),
+      regions.getRegionAt({ x: x + 1, y: y + 1 }),
     ];
 
     // 指定領域に接していない縁は対象外。
@@ -177,5 +182,49 @@ export function createBrushFringeSpans(
     }
   }
 
+  return spans;
+}
+
+/** 縁に隣接する、他の領域に接していない完全被覆ピクセルを取得する。 */
+export function createBrushJoinSpans(
+  regions: ReturnType<typeof createBucketRegions>,
+  point: Point,
+  boundary: PixelBuffer,
+  fringeSpans: BucketFillSpan[]
+): BucketFillSpan[] {
+  const { width, height } = boundary;
+  const id = regions.getRegionAt(point);
+  if (id === null) return [];
+
+  const pixels = new Set<number>();
+  for (const span of fringeSpans) {
+    for (let y = Math.max(0, span.y - 1); y <= Math.min(height - 1, span.y + 1); y++) {
+      for (let x = Math.max(0, span.x - 1); x <= Math.min(width - 1, span.x + span.width); x++) {
+        const index = y * width + x;
+        if (boundary.data[index * 4 + 3] !== 255 || pixels.has(index)) continue;
+
+        let safe = true;
+        for (let dy = -1; dy <= 1 && safe; dy++) {
+          for (let dx = -1; dx <= 1; dx++) {
+            const neighbor = regions.getRegionAt({ x: x + dx, y: y + dy });
+            if (neighbor !== null && neighbor !== id) {
+              safe = false;
+              break;
+            }
+          }
+        }
+        if (safe) pixels.add(index);
+      }
+    }
+  }
+
+  const spans: BucketFillSpan[] = [];
+  for (const index of [...pixels].sort((a, b) => a - b)) {
+    const x = index % width;
+    const y = Math.floor(index / width);
+    const last = spans[spans.length - 1];
+    if (last && last.y === y && last.x + last.width === x) last.width++;
+    else spans.push({ x, y, width: 1 });
+  }
   return spans;
 }

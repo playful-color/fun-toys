@@ -853,4 +853,158 @@ describe('サムネイル・保存画像の生成', () => {
       expect(getPixel(ctx, 250, 250)).toEqual([255, 0, 0, 255]);
     }
   );
+
+  it('ズーム・パン・CSS表示倍率が変わっても自由描画の同じ領域を塗れる', async () => {
+    const { painter, store, canvas, ctx, scale, panX, panY, fillAt } =
+      await mountBucketPainter();
+
+    store.addAction(closedBrush());
+
+    scale.value = 2;
+    panX.value = -100;
+    panY.value = -60;
+
+    await nextTick();
+
+    // CSS上では基準Canvasの半分のサイズで表示する。
+    vi.mocked(canvas.getBoundingClientRect).mockReturnValue(
+      new DOMRect(10, 20, WIDTH / 2, HEIGHT / 2)
+    );
+
+    // 基準座標 (90, 130)
+    // → Canvas表示座標 (80, 200)
+    // → イベント座標 (50, 120)
+    fillAt(50, 120);
+
+    const action = store.actions[store.actionIndex];
+
+    if (action.type !== 'bucket' || !action.fillArea) {
+      throw new Error('塗りつぶし範囲の取得に失敗しました');
+    }
+
+    expect(action.startPoint).toEqual({ x: 90, y: 130 });
+
+    expect(getPixel(ctx, 80, 200)).toEqual([0, 0, 255, 255]);
+
+    // 基準座標に戻しても正しい領域に描画される。
+    scale.value = 1;
+    panX.value = 0;
+    panY.value = 0;
+
+    vi.mocked(canvas.getBoundingClientRect).mockReturnValue(
+      new DOMRect(0, 0, WIDTH, HEIGHT)
+    );
+
+    await nextTick();
+
+    expect(getPixel(ctx, 90, 130)).toEqual([0, 0, 255, 255]);
+
+    expect(getPixel(ctx, 60, 130)).toEqual([255, 0, 0, 255]);
+
+    expect(getPixel(ctx, 200, 200)).toEqual([0, 0, 0, 0]);
+
+    // 表示状態が変わっても同一領域・同一色は重複登録しない。
+    fillAt(95, 135);
+
+    expect(store.actions).toHaveLength(2);
+
+    // 保存画像も基準座標で生成される。
+    const result = await decodePainting(painter.createSaveImage());
+
+    expect(getPixel(result.ctx, 90, 130)).toEqual([0, 0, 255, 255]);
+
+    expect(getPixel(result.ctx, 200, 200)).toEqual(WHITE);
+  });
+
+  it('まほうブラシと完全透明なブラシで閉じた図形を描いても境界にはならない', async () => {
+    const { store, ctx, fillAt } = await mountBucketPainter();
+
+    // まほうブラシで閉じた図形を描く。
+    store.addAction(
+      closedBrush({
+        brushType: 'marker',
+      })
+    );
+
+    // 完全透明なブラシで別の閉じた図形を描く。
+    const transparentBrush = closedBrush();
+
+    store.addAction({
+      ...transparentBrush,
+      color: { r: 255, g: 0, b: 0, a: 0 },
+      points: transparentBrush.points.map((point) => ({
+        x: point.x + 130,
+        y: point.y,
+      })),
+    });
+
+    // まほうブラシで描いた図形の内側から塗る。
+    fillAt(90, 130);
+
+    // まほうブラシは境界にならない。
+    expect(getPixel(ctx, 90, 130)).toEqual([0, 0, 255, 255]);
+
+    expect(getPixel(ctx, 60, 130)).toEqual([0, 0, 255, 255]);
+
+    // 完全透明なブラシも境界にならない。
+    expect(getPixel(ctx, 220, 130)).toEqual([0, 0, 255, 255]);
+
+    // 背景まで同じ領域として塗りつぶされる。
+    expect(getPixel(ctx, 200, 200)).toEqual([0, 0, 255, 255]);
+
+    // 線画で区切られた別の領域には影響しない。
+    expect(getPixel(ctx, 600, 200)).toEqual([0, 0, 0, 0]);
+
+    expect(store.actions).toHaveLength(3);
+  });
+
+  it('履歴圧縮後にリセットしても以前のブラシの境界が残らない', async () => {
+    const { painter, store, ctx, fillAt } = await mountBucketPainter();
+
+    store.addAction(closedBrush());
+
+    // 閉じた図形を確定画像に移す。
+    for (let i = 0; i < 100; i++) {
+      store.addAction(brush(500));
+    }
+
+    expect(store.actions).toHaveLength(100);
+    expect(store.getBaseSnapshot()).not.toBeNull();
+    expect(store.getBaseBoundarySnapshot()).not.toBeNull();
+    expect(store.getBaseBrushColorSnapshot()).not.toBeNull();
+
+    painter.refreshScene();
+
+    // リセット前には閉じたブラシの境界が存在する。
+    expect(getPixel(ctx, 60, 130)).toEqual([255, 0, 0, 255]);
+
+    painter.resetPaint();
+
+    expect(store.actions).toEqual([]);
+    expect(store.actionIndex).toBe(-1);
+
+    expect(store.getBaseSnapshot()).toBeNull();
+    expect(store.getBaseBoundarySnapshot()).toBeNull();
+    expect(store.getBaseBrushColorSnapshot()).toBeNull();
+
+    expect(getPixel(ctx, 60, 130)).toEqual([0, 0, 0, 0]);
+
+    // リセット後に描画シーンを再初期化する。
+    painter.prepareDocument('pc:test', WIDTH, HEIGHT);
+    painter.refreshScene();
+
+    // 以前の閉じた図形の内側だった位置から塗る。
+    fillAt(90, 130);
+
+    // 古い境界が残っていないため背景まで塗れる。
+    expect(getPixel(ctx, 90, 130)).toEqual([0, 0, 255, 255]);
+
+    expect(getPixel(ctx, 60, 130)).toEqual([0, 0, 255, 255]);
+
+    expect(getPixel(ctx, 200, 200)).toEqual([0, 0, 255, 255]);
+
+    expect(getPixel(ctx, 600, 200)).toEqual([0, 0, 0, 0]);
+
+    expect(store.actions).toHaveLength(1);
+  });
 });
