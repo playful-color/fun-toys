@@ -15,6 +15,10 @@ https://playful-color.github.io/fun-toys/#/
 | ----------------------------------- | ------------------------------------ |
 | ![ぬり絵](docs/images/painter.webp) | ![ボール遊び](docs/images/ball.webp) |
 
+## Demo Video
+
+https://github.com/user-attachments/assets/7aab11ee-f131-49ad-826a-3c8b12081fc8
+
 ## 開発背景・目的
 
 学習目的の個人制作として取り組み、「誰かが使って楽しめる」体験を目指して開発しています。
